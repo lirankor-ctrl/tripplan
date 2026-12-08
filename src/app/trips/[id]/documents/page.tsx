@@ -9,6 +9,7 @@ import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { DocumentForm } from '@/components/documents/DocumentForm';
+import { SourceViewer } from '@/components/smart-import/SourceViewer';
 import { DOCUMENT_CATEGORY_LABELS, deleteUploadedDocument, formatFileSize } from '@/lib/documents';
 import { isDocumentStorageConfigured, isSupabaseConfigured, SUPABASE_STORAGE_BUCKET } from '@/lib/supabase/config';
 import { getSupabaseBrowser } from '@/lib/supabase/client';
@@ -27,8 +28,11 @@ function DocumentCard({
   linkUrl,
   onEdit,
   onDelete,
+  onShowSource,
 }: {
   doc: TripDocument;
+  // Set for documents created by Smart Import: opens the preserved original.
+  onShowSource?: () => void;
   // Strict: the URL to use for the <img> src. Only set once we have a
   // verified-usable URL (signed URL for private buckets, public URL only
   // when the bucket is actually public). undefined while signing is in
@@ -134,6 +138,10 @@ function DocumentCard({
                 הורד <Download className="w-3 h-3" />
               </a>
             </div>
+          ) : onShowSource ? (
+            <button type="button" onClick={onShowSource} className="inline-flex items-center gap-1 text-cyan-600 hover:text-cyan-700 font-medium">
+              הצג מקור <FileText className="w-3 h-3" />
+            </button>
           ) : (
             <span className="text-gray-400">ללא קובץ</span>
           )}
@@ -149,6 +157,7 @@ export default function DocumentsPage() {
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [editItem, setEditItem] = useState<TripDocument | null>(null);
+  const [sourceId, setSourceId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TripDocument | null>(null);
 
   const supabaseReady = isDocumentStorageConfigured();
@@ -325,6 +334,7 @@ export default function DocumentsPage() {
                 linkUrl={linkUrl}
                 onEdit={() => setEditItem(doc)}
                 onDelete={() => setDeleteTarget(doc)}
+                onShowSource={doc.importSourceId ? () => setSourceId(doc.importSourceId!) : undefined}
               />
             );
           })}
@@ -350,6 +360,8 @@ export default function DocumentsPage() {
           </div>
         </div>
       </Modal>
+
+      <SourceViewer sourceId={sourceId} onClose={() => setSourceId(null)} />
     </div>
   );
 }
