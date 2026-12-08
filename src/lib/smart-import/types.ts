@@ -15,6 +15,7 @@ export type IssueCode =
   | 'inconsistent'       // e.g. check-out before check-in
   | 'currency_missing'   // amount found without a currency
   | 'price_unclear'      // several different totals / derived total
+  | 'payment_unclear'    // points + cash, ancillary charges, mixed currencies
   | 'category_unclear'   // classification wasn't decisive
   | 'trip_unclear'       // zero or several matching trips
   | 'trip_mismatch'      // preferred trip doesn't fit the booking dates
@@ -45,6 +46,9 @@ export interface Candidate {
   uncertain: Record<string, IssueCode>; // field → why it needs review
   groupKey?: string;              // segments of one booking (round trip, connections)
   priceIncludedWith?: string;     // key of the segment that carries the group price
+  // Structured facts that are not single editable values (cancellation
+  // tiers, inclusions, offered extras, ancillaries). Saved into details.
+  details?: Record<string, unknown>;
 }
 
 export interface ExtractionResult {

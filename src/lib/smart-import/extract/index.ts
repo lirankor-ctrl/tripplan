@@ -11,6 +11,7 @@ import type { BookingCategory, Candidate, ExtractionResult } from '../types';
 import { detectNumericOrder, findDates } from '../dates';
 import { detectProviders } from '../reference';
 import { isMostlyHebrew, normalizeText, splitSegments, toLines } from '../text';
+import { cleanEmailText, type CleanedText } from '../noise';
 import type { SegmentContext } from './common';
 import { extractFlights } from './flight';
 import { extractHotel, hasHotelSignals } from './hotel';
@@ -33,16 +34,21 @@ function count(re: RegExp, text: string): number {
   return (text.match(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)) ?? []).length;
 }
 
-function buildContext(text: string, segmentIndex: number, sourceRef: string): SegmentContext {
+function buildContext(text: string, segmentIndex: number, sourceRef: string, meta: Omit<CleanedText, 'text'> = {}): SegmentContext {
   const hebrew = isMostlyHebrew(text);
   const order = detectNumericOrder(text, hebrew);
+  const rows = toLines(text);
   return {
     text,
-    lines: toLines(text),
+    rows,
+    // Table cells become separate entries for label lookup.
+    lines: rows.flatMap(r => r.split('\t')).map(c => c.trim()).filter(Boolean),
+    subject: segmentIndex === 0 ? meta.subject : undefined,
+    sender: segmentIndex === 0 ? meta.sender : undefined,
     order,
     hebrew,
     dates: findDates(text, order),
-    providers: detectProviders(text),
+    providers: detectProviders(segmentIndex === 0 && meta.sender ? `${meta.sender.name} ${meta.sender.email}\n${text}` : text),
     segmentIndex,
     sourceRef,
     isCancellation: isCancellation(text),
@@ -115,13 +121,14 @@ function extractStructuredOrFallback(ctx: SegmentContext): Candidate[] {
 }
 
 export function extractBookings(rawText: string, sourceRef = 's1'): ExtractionResult {
-  const text = normalizeText(rawText);
+  const cleaned = cleanEmailText(normalizeText(rawText));
+  const text = cleaned.text;
   const segments = splitSegments(text);
   const list = segments.length ? segments : [text];
   const candidates: Candidate[] = [];
   const notes: string[] = [];
   list.forEach((segment, i) => {
-    const found = extractSegment(buildContext(segment, i, sourceRef));
+    const found = extractSegment(buildContext(segment, i, sourceRef, cleaned));
     if (!found.length) notes.push(list.length > 1 ? `לא זוהתה הזמנה בקטע ${i + 1}` : 'לא זוהתה הזמנה בטקסט');
     candidates.push(...found);
   });

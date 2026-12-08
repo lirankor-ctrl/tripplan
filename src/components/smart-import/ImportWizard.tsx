@@ -8,6 +8,7 @@ import { analyzeCandidates, tripsToLoad } from '@/lib/smart-import/analyze';
 import { buildCommitPayload } from '@/lib/smart-import/stored';
 import { commitImport, loadExistingBookings, newRequestId, sha256Hex } from '@/lib/smart-import/api';
 import { normalizeText } from '@/lib/smart-import/text';
+import { cleanEmailText } from '@/lib/smart-import/noise';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
 import { History, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
@@ -37,13 +38,24 @@ export function ImportWizard({ preferredTripId }: { preferredTripId?: string }) 
     setNotes([]);
     try {
       const rawText = text.trim();
-      const extraction = extractBookings(rawText);
-      if (!extraction.candidates.length) { setNotes(extraction.notes); return; }
+      let extraction;
+      try {
+        extraction = extractBookings(rawText);
+      } catch {
+        // Never lose the paste silently: nothing was saved, say what to do.
+        setError('ניתוח הטקסט נכשל ושום דבר לא נשמר. נסו להדביק רק את גוף המייל, או הוסיפו את ההזמנה ידנית.');
+        return;
+      }
+      if (!extraction.candidates.length) {
+        setNotes([...extraction.notes, 'לא נשמר דבר. ודאו שהודבק כל גוף המייל — כולל התאריכים, פרטי ההזמנה והתשלום — או הוסיפו את ההזמנה ידנית.']);
+        return;
+      }
 
       const trips = await tripsStorage.getAll();
       const existingByTrip = await loadExistingBookings(tripsToLoad(extraction, trips, preferredTripId));
       const analyzed = analyzeCandidates({ extraction, trips, preferredTripId, existingByTrip });
-      const firstLine = normalizeText(rawText).split('\n').find(l => l.trim())?.trim() ?? 'טקסט מודבק';
+      const cleaned = cleanEmailText(normalizeText(rawText));
+      const firstLine = cleaned.subject ?? cleaned.text.split('\n').find(l => l.trim())?.trim() ?? 'טקסט מודבק';
       const payload = buildCommitPayload({
         requestId, preferredTripId, analyzed,
         source: { sha256: await sha256Hex(rawText), rawText, description: firstLine },

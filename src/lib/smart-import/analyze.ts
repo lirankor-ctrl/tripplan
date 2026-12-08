@@ -47,7 +47,7 @@ export function analyzeCandidates(input: AnalyzeInput): AnalyzedCandidate[] {
   const spans = groupSpans(extraction.candidates);
   const seenFingerprints = new Set<string>();
 
-  return extraction.candidates.map(c => {
+  const analyzed = extraction.candidates.map(c => {
     const trip = matchTrip(c, trips, preferredTripId, c.groupKey ? spans.get(c.groupKey) : undefined);
     const issues: Issue[] = buildFieldIssues(c);
     if (trip.status !== 'matched') issues.push({ code: 'trip_unclear', message: issueMessage('trip_unclear') });
@@ -69,4 +69,8 @@ export function analyzeCandidates(input: AnalyzeInput): AnalyzedCandidate[] {
     };
     return { ...analyzed, autoSave: canAutoSave(analyzed) };
   });
+  // Segments of one booking are saved together or reviewed together: an
+  // outbound flight is never saved while its return still needs review.
+  const blockedGroups = new Set(analyzed.filter(x => x.groupKey && !x.autoSave).map(x => x.groupKey));
+  return analyzed.map(x => (x.groupKey && blockedGroups.has(x.groupKey) ? { ...x, autoSave: false } : x));
 }

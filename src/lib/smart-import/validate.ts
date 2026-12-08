@@ -12,6 +12,7 @@ const MESSAGES: Record<IssueCode, (label: string) => string> = {
   inconsistent: l => `${l}: הערך אינו מתיישב עם שאר הפרטים`,
   currency_missing: l => `${l}: לא זוהה מטבע`,
   price_unclear: l => `${l}: נמצאו כמה סכומים — יש לאשר את המחיר הכולל`,
+  payment_unclear: l => `${l}: פרטי התשלום אינם חד-משמעיים — יש לאשר את ההוצאה`,
   category_unclear: () => 'סוג ההזמנה לא זוהה בוודאות',
   trip_unclear: () => 'יש לבחור טיול',
   trip_mismatch: () => 'התאריכים אינם תואמים לטיול שממנו התחלת את הייבוא',
@@ -31,8 +32,11 @@ export function buildFieldIssues(c: Candidate): Issue[] {
     if (!c.fields[key] && !c.uncertain[key]) issues.push({ field: key, code: 'missing', message: issueMessage('missing', fieldLabel(c.category, key)) });
   }
   for (const [key, code] of Object.entries(c.uncertain)) {
-    if (!known.has(key)) continue;
-    issues.push({ field: key, code, message: issueMessage(code, fieldLabel(c.category, key)) });
+    // Every doubt blocks the automatic save, also on fields the form doesn't show.
+    issues.push({ field: known.has(key) ? key : undefined, code, message: issueMessage(code, fieldLabel(c.category, key)) });
+  }
+  for (const key of AUTO_SAVE_CRITICAL[c.category] ?? []) {
+    if (!c.fields[key] && !c.uncertain[key]) issues.push({ field: key, code: 'missing', message: issueMessage('missing', fieldLabel(c.category, key)) });
   }
   if (c.fields.totalPrice && !c.fields.currency && !c.uncertain.currency) {
     issues.push({ field: 'currency', code: 'currency_missing', message: issueMessage('currency_missing', 'מטבע') });
@@ -41,6 +45,13 @@ export function buildFieldIssues(c: Candidate): Issue[] {
   if (c.isCancellation) issues.push({ code: 'cancellation', message: issueMessage('cancellation') });
   return issues;
 }
+
+// Not required to save, but an automatic save needs them (a hotel booking
+// whose number of guests is unknown is reviewed by the user).
+const AUTO_SAVE_CRITICAL: Partial<Record<Candidate['category'], string[]>> = {
+  hotel: ['guests'],
+  car_rental: ['returnLocation'],
+};
 
 // All of these must hold for an automatic save.
 export function canAutoSave(a: Omit<AnalyzedCandidate, 'autoSave'>): boolean {

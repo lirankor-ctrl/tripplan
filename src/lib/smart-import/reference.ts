@@ -103,6 +103,41 @@ export function airportCity(code: string): AirportInfo | undefined {
   return AIRPORTS[code.toUpperCase()];
 }
 
+// Airport names as airlines print them in itinerary tables without codes
+// ("TEL AVIV YAFO BEN GURION INTL", "ZURICH ZURICH AIRPORT"). Specific
+// airport names first; a city name alone only identifies an airport when
+// that city has exactly one airport in AIRPORTS.
+const AIRPORT_ALIASES: Array<[string, string]> = [
+  ['ben gurion', 'TLV'], ['בן גוריון', 'TLV'], ['ramon', 'ETM'], ['kloten', 'ZRH'],
+  ['heathrow', 'LHR'], ['gatwick', 'LGW'], ['stansted', 'STN'], ['luton', 'LTN'], ['london city', 'LCY'],
+  ['charles de gaulle', 'CDG'], ['roissy', 'CDG'], ['orly', 'ORY'], ['beauvais', 'BVA'],
+  ['schiphol', 'AMS'], ['fiumicino', 'FCO'], ['leonardo da vinci', 'FCO'], ['ciampino', 'CIA'],
+  ['malpensa', 'MXP'], ['linate', 'LIN'], ['orio al serio', 'BGY'], ['bergamo', 'BGY'],
+  ['marco polo', 'VCE'], ['treviso', 'TSF'], ['barajas', 'MAD'], ['el prat', 'BCN'],
+  ['zaventem', 'BRU'], ['charleroi', 'CRL'], ['schwechat', 'VIE'], ['sabiha', 'SAW'],
+  ['suvarnabhumi', 'BKK'], ['don mueang', 'DMK'], ['narita', 'NRT'], ['haneda', 'HND'],
+  ['eleftherios venizelos', 'ATH'], ['humberto delgado', 'LIS'], ['larnaca', 'LCA'],
+];
+
+const CITY_CODES = (() => {
+  const byCity = new Map<string, string[]>();
+  for (const [code, a] of Object.entries(AIRPORTS)) {
+    for (const name of [a.city.toLowerCase(), a.he]) byCity.set(name, [...(byCity.get(name) ?? []), code]);
+  }
+  return [...byCity].filter(([, codes]) => codes.length === 1).map(([name, codes]) => [name, codes[0]] as [string, string]);
+})();
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const NAME_RES: Array<[RegExp, string]> = [...AIRPORT_ALIASES, ...CITY_CODES]
+  .sort((a, b) => b[0].length - a[0].length)
+  .map(([name, code]) => [new RegExp(`(?:^|[^A-Za-z֐-׿])${escapeRe(name)}(?![A-Za-z֐-׿])`, 'i'), code]);
+
+// IATA code of an airport written by name, or undefined.
+export function airportCodeFromName(text: string): string | undefined {
+  for (const [re, code] of NAME_RES) if (re.test(text)) return code;
+  return undefined;
+}
+
 // ---------- Providers ----------
 
 export interface ProviderInfo {
@@ -119,6 +154,7 @@ export const PROVIDERS: ProviderInfo[] = [
   { name: 'Hotels.com', detect: /hotels\.com/i, kind: 'hotel' },
   { name: 'Agoda', detect: /\bagoda\b/i, kind: 'hotel' },
   { name: 'Vrbo', detect: /\bvrbo\b/i, kind: 'hotel' },
+  { name: 'Seekda', detect: /\bseekda\b/i, kind: 'hotel' },
   { name: 'Expedia', detect: /\bexpedia\b/i, kind: 'ota' },
   { name: 'Trip.com', detect: /trip\.com/i, kind: 'ota' },
   { name: 'eDreams', detect: /\bedreams\b/i, kind: 'ota' },

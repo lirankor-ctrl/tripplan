@@ -102,6 +102,7 @@ function buildEntries(
 
 function paymentNote(e: ExpenseAmount, currency: string): string | null {
   if (e.note) return e.note;
+  if (e.breakdown?.length) return e.breakdown.join(' · ');
   const parts: string[] = [];
   if (e.paid != null) parts.push(`שולם ${formatMoney(e.paid, currency)}`);
   if (e.balance != null && e.balance > 0) parts.push(`יתרה ${formatMoney(e.balance, currency)}`);
@@ -159,6 +160,16 @@ export default function ExpensesPage() {
   }, [entries]);
 
   const grandTotals = useMemo(() => sumByCurrency(entries.map(e => e.parsed)), [entries]);
+  // Loyalty points are not money: summed per program, shown apart.
+  const pointsTotals = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of entries) {
+      if (!e.expense.points || e.expense.excluded) continue;
+      const k = e.expense.points.program ?? '';
+      m.set(k, (m.get(k) ?? 0) + e.expense.points.amount);
+    }
+    return [...m];
+  }, [entries]);
   const categoryTotals = useMemo(() => {
     const out: Record<ExpenseEntry['category'], Array<{ currency: string; total: number }>> = {
       transport: [], hotels: [], restaurants: [], events: [], other: [],
@@ -206,6 +217,11 @@ export default function ExpensesPage() {
                     </div>
                   ))}
                 </div>
+              )}
+              {pointsTotals.length > 0 && (
+                <p className="text-xs text-gray-500 mt-3">
+                  בנוסף שולמו בנקודות: {pointsTotals.map(([prog, n]) => `${n.toLocaleString('en-US')}${prog ? ` ${prog}` : ''}`).join(' · ')} (לא נכלל בסכום)
+                </p>
               )}
               {unparseable.length > 0 && (
                 <p className="text-xs text-amber-600 mt-3">

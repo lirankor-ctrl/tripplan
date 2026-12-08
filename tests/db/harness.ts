@@ -48,11 +48,14 @@ export async function bootDatabase(opts: { skip?: string } = {}): Promise<PGlite
   const db = new PGlite();
   await db.exec(SUPABASE_STUBS);
   // gen_random_uuid() is built into Postgres 13+; PGlite ships without pgcrypto.
-  const schema = readFileSync(path.join(ROOT, 'supabase/schema.sql'), 'utf8')
-    .replace('create extension if not exists "pgcrypto";', '');
+  const rawSchema = readFileSync(path.join(ROOT, 'supabase/schema.sql'), 'utf8');
+  const schema = rawSchema.replace('create extension if not exists "pgcrypto";', '');
   await db.exec(schema);
   const migrationsDir = path.join(ROOT, 'supabase/migrations');
-  for (const f of readdirSync(migrationsDir).filter(n => n.endsWith('.sql') && n !== opts.skip).sort()) {
+  const sameAsSchema = (f: string) => readFileSync(path.join(migrationsDir, f), 'utf8').replace(/\r\n/g, '\n') === rawSchema.replace(/\r\n/g, '\n');
+  // A local Supabase setup may keep a copy of schema.sql as its first
+  // migration; it was already applied above.
+  for (const f of readdirSync(migrationsDir).filter(n => n.endsWith('.sql') && n !== opts.skip && !sameAsSchema(n)).sort()) {
     await db.exec(SUPABASE_GRANTS); // mimic default privileges before each step
     await db.exec(readFileSync(path.join(migrationsDir, f), 'utf8'));
   }

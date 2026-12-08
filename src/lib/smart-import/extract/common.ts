@@ -1,12 +1,15 @@
 import type { BookingCategory, Candidate, IssueCode } from '../types';
 import { findDates, findTimes, suggestYear, type DateHit, type DateOrder } from '../dates';
-import { summarizePayment } from '../money';
+import { summarizePayment, type PaymentSummary } from '../money';
 import type { ProviderInfo } from '../reference';
 import { snippet } from '../text';
 
 export interface SegmentContext {
   text: string;
-  lines: string[];
+  lines: string[];          // table cells split into separate entries (label lookup)
+  rows: string[];           // original lines, cells joined by tabs (row/section logic)
+  subject?: string;         // e-mail subject, when the paste included it
+  sender?: { name: string; email: string };
   order: DateOrder;
   hebrew: boolean;
   dates: DateHit[];
@@ -45,6 +48,12 @@ export class CandidateBuilder {
     this.c.fields[field] = v;
     this.c.evidence[field] = snippet(evidence);
     if (issue) this.c.uncertain[field] = issue;
+    return this;
+  }
+
+  detail(key: string, value: unknown): this {
+    if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) return this;
+    (this.c.details ??= {})[key] = value;
     return this;
   }
 
@@ -88,18 +97,51 @@ export function setDate(b: CandidateBuilder, field: string, value: string | unde
   return true;
 }
 
-// Attach the payment summary of `text` to a candidate.
-export function applyPayment(b: CandidateBuilder, text: string): void {
+const amountText = (n: number) => String(Math.round(n * 100) / 100);
+
+// Attach the payment summary of `text` to a candidate. Returns the summary
+// so extractors can add category-specific notes.
+export function applyPayment(b: CandidateBuilder, text: string): PaymentSummary {
   const p = summarizePayment(text);
   const ev = p.totalEvidence ?? '';
-  if (p.total != null) b.set('totalPrice', String(p.total), ev, p.uncertain === 'price_unclear' ? 'price_unclear' : undefined);
+  const priceIssue = p.uncertain === 'price_unclear' || p.uncertain === 'payment_unclear' ? p.uncertain : undefined;
+  if (p.total != null) b.set('totalPrice', amountText(p.total), ev, priceIssue);
   if (p.currency) b.set('currency', p.currency, ev);
   else if (p.total != null) b.c.uncertain.currency = 'currency_missing';
-  if (p.deposit != null) b.set('deposit', String(p.deposit), ev);
-  if (p.paid != null) b.set('paidAmount', String(p.paid), ev);
-  if (p.balance != null) b.set('balanceDue', String(p.balance), ev);
-  if (p.refund != null) b.set('refundAmount', String(p.refund), ev);
+  if (p.deposit != null) b.set('deposit', amountText(p.deposit), ev);
+  if (p.paid != null) b.set('paidAmount', amountText(p.paid), ev);
+  if (p.balance != null) b.set('balanceDue', amountText(p.balance), ev);
+  if (p.refund != null) b.set('refundAmount', amountText(p.refund), ev);
   if (p.status) b.set('paymentStatus', p.status, ev);
+
+  const sameCurrency = (cur?: string) => !cur || !p.currency || cur === p.currency;
+  const extras = p.extras.filter(e => sameCurrency(e.currency));
+  if (extras.length) {
+    const sum = extras.reduce((s, e) => s + e.amount, 0);
+    b.set('extraCharges', amountText(sum), extras.map(e => `${e.label} ${e.amount}`).join(' · '));
+    b.c.fields.extraChargesLabel = [...new Set(extras.map(e => e.label))].join(', ').slice(0, 80);
+  }
+  if (p.securityDeposit) {
+    b.set('securityDeposit', amountText(p.securityDeposit.amount), 'refundable deposit hold');
+    if (p.securityDeposit.currency) b.c.fields.securityDepositCurrency = p.securityDeposit.currency;
+  }
+  if (p.points != null) {
+    b.set('points', String(p.points), ev);
+    if (p.pointsProgram) b.c.fields.pointsProgram = p.pointsProgram;
+  }
+  if (p.fareValue != null) b.set('fareValue', amountText(p.fareValue), 'fare / total amount on ticket');
+  if (p.ancillaries.length) {
+    const a = p.ancillaries[0];
+    b.set('ancillaryAmount', amountText(a.amount), 'separate service document');
+    if (a.currency) b.c.fields.ancillaryCurrency = a.currency;
+  }
+  if (p.reviewNotes.length) b.c.fields.paymentNotes = p.reviewNotes.join('\n');
+  return p;
+}
+
+// Distinct non-empty values in order.
+export function uniq<T>(xs: T[]): T[] {
+  return [...new Set(xs)];
 }
 
 export function providerOf(ctx: SegmentContext, kinds: Array<ProviderInfo['kind']>): ProviderInfo | undefined {

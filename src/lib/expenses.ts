@@ -92,6 +92,33 @@ export interface ExpenseAmount {
   refund?: number;
   note?: string;
   excluded?: boolean;
+  // Transparent breakdown lines (Hebrew), e.g. "מחיר ההזמנה €11160 + מס תיירות €48".
+  breakdown?: string[];
+  // Loyalty points spent — tracked apart from money.
+  points?: { amount: number; program?: string };
+}
+
+const fmt = (n: number, cur?: string) => formatMoney(Math.round(n * 100) / 100, cur || '');
+
+// What the price consists of and what is deliberately NOT counted.
+export function paymentBreakdown(pay: PaymentDetails, opts: { securityDeposit?: boolean } = {}): string[] {
+  const cur = pay.currency;
+  const out: string[] = [];
+  const extras = pay.extras ?? [];
+  if (extras.length && pay.total != null) {
+    out.push(`מחיר ההזמנה ${fmt(pay.total, cur)} + ${extras.map(e => `${e.label} ${fmt(e.amount, cur)}`).join(' + ')}`);
+  }
+  if (pay.deposit != null && pay.paid == null) out.push(`מקדמה ${fmt(pay.deposit, cur)}`);
+  if (pay.paid != null) out.push(`שולם ${fmt(pay.paid, cur)}`);
+  if (pay.balance != null && pay.balance > 0) {
+    const local = extras.reduce((s, e) => s + e.amount, 0);
+    out.push(`יתרה ${fmt(pay.balance, cur)}${local ? ` + ${fmt(local, cur)} במקום` : ''}`);
+  }
+  if (pay.points != null) out.push(`+ ${pay.points.toLocaleString('en-US')} נקודות${pay.pointsProgram ? ` ${pay.pointsProgram}` : ''}`);
+  if (pay.fareValue != null) out.push(`שווי הכרטיס ${fmt(pay.fareValue, cur)} (לא נספר)`);
+  if (pay.securityDeposit != null && opts.securityDeposit !== false) out.push(`פיקדון מוחזר ${fmt(pay.securityDeposit, pay.securityDepositCurrency ?? cur)} (לא נספר)`);
+  for (const a of pay.ancillaries ?? []) out.push(`${a.label} ${fmt(a.amount, a.currency ?? cur)} (לא נספר — יש לבדוק)`);
+  return out;
 }
 
 // One booking → what the Expenses page should count. The booking's `price`
@@ -108,7 +135,12 @@ export function bookingExpense(
   if (!price) return null;
   const parsed = parsePrice(price);
   const pay: PaymentDetails = details?.payment ?? {};
-  const base: ExpenseAmount = { parsed, paid: pay.paid, balance: pay.balance, refund: pay.refund };
+  const breakdown = paymentBreakdown(pay);
+  const base: ExpenseAmount = {
+    parsed, paid: pay.paid, balance: pay.balance, refund: pay.refund,
+    breakdown: breakdown.length ? breakdown : undefined,
+    points: pay.points != null ? { amount: pay.points, program: pay.pointsProgram } : undefined,
+  };
 
   if (status === 'cancelled') {
     if (parsed.amount != null && pay.refund != null) {

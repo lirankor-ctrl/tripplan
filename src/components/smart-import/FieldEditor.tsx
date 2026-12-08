@@ -53,23 +53,44 @@ function Control({ spec, value, onChange, disabled }: { spec: FieldSpec; value: 
 }
 
 export function FieldEditor({ category, fields, flagged, evidence, onChange, disabled }: Props) {
+  const specs = FIELD_SPECS[category];
+  // Main fields, plus any secondary field that needs attention; the rest of
+  // the secondary details stay folded so the review stays short.
+  const main = specs.filter(s => !s.secondary || flagged[s.key]);
+  const more = specs.filter(s => s.secondary && !flagged[s.key]);
+  const moreFilled = more.filter(s => fields[s.key]).length;
+
+  const renderField = (spec: FieldSpec) => {
+    const issue = flagged[spec.key];
+    return (
+      <div key={spec.key} className={cn('space-y-1 rounded-lg min-w-0', issue && 'bg-amber-50 p-2 -m-0.5 ring-1 ring-amber-200')}>
+        <label htmlFor={`f-${spec.key}`} className="block text-xs font-medium text-gray-600">
+          {spec.label}{spec.required && <span className="text-red-500"> *</span>}
+        </label>
+        <Control spec={spec} value={fields[spec.key] ?? ''} onChange={v => onChange(spec.key, v)} disabled={disabled} />
+        {issue && <p className="text-xs text-amber-700">{issue}</p>}
+        {evidence[spec.key] && (
+          <p className={cn('text-[11px] break-words', issue ? 'text-amber-900/70' : 'text-gray-400 truncate')} dir="auto" title={evidence[spec.key]}>
+            מקור: {evidence[spec.key]}
+          </p>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      {FIELD_SPECS[category].map(spec => {
-        const issue = flagged[spec.key];
-        return (
-          <div key={spec.key} className={cn('space-y-1 rounded-lg', issue && 'bg-amber-50 p-2 -m-0.5 ring-1 ring-amber-200')}>
-            <label htmlFor={`f-${spec.key}`} className="block text-xs font-medium text-gray-600">
-              {spec.label}{spec.required && <span className="text-red-500"> *</span>}
-            </label>
-            <Control spec={spec} value={fields[spec.key] ?? ''} onChange={v => onChange(spec.key, v)} disabled={disabled} />
-            {issue && <p className="text-xs text-amber-700">{issue}</p>}
-            {!issue && evidence[spec.key] && (
-              <p className="text-[11px] text-gray-400 truncate" dir="auto" title={evidence[spec.key]}>מקור: {evidence[spec.key]}</p>
-            )}
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{main.map(renderField)}</div>
+      {more.length > 0 && (
+        <details className="rounded-xl border border-gray-100 p-3">
+          <summary className="cursor-pointer select-none text-sm text-indigo-600">
+            פרטים נוספים{moreFilled ? ` (${moreFilled} זוהו)` : ''}
+          </summary>
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {[...more.filter(s => fields[s.key]), ...more.filter(s => !fields[s.key])].map(renderField)}
           </div>
-        );
-      })}
+        </details>
+      )}
     </div>
   );
 }

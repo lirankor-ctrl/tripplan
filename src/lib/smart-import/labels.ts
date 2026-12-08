@@ -42,6 +42,18 @@ export const L = {
   coverage: /^(?:coverage period|period of (?:insurance|cover)|valid(?:ity)?|insurance period|travel dates|dates of travel)\b|^(?:תקופת (?:ה)?ביטוח|תקופת כיסוי|תוקף|תאריכי (?:ה)?נסיעה)/i,
   insured: /^(?:insured(?: persons?)?|policy ?holder|travell?ers? insured)\b|^(?:מבוטחים|מבוטח|בעל הפוליסה)/i,
   flight: /^(?:flight(?: number| no\.?)?)\b|^(?:טיסה|מספר טיסה)/i,
+  rooms: /^(?:total rooms|rooms|number of rooms|no\.? of rooms)\b|^(?:חדרים|מספר חדרים)/i,
+  nights: /^(?:nights|number of nights|length of stay)\b|^(?:לילות|מספר לילות)/i,
+  roomCategory: /^(?:type|room category)(?=\s*[:：\t])/i,
+  mealPlan: /^(?:meal plan|board(?: basis)?|rates? \/ meal plan|meals?)\b|^(?:ארוחות|פנסיון|בסיס אירוח)/i,
+  amenities: /^(?:amenities|facilities|room facilities)\b|^(?:מתקנים|שירותים בחדר)/i,
+  cabinClass: /^(?:class|cabin(?: class)?|travel class)\b|^(?:מחלקה|מחלקת נוסעים)/i,
+  segmentStatus: /^(?:booking status|segment status|flight status)\b|^סטטוס(?: הזמנה)?/i,
+  duration: /^(?:duration|flight time|travel time)\b|^(?:משך(?: הטיסה)?|זמן טיסה)/i,
+  operatedBy: /^operated by\b|^מופעל על ידי/i,
+  transmission: /^(?:transmission|gearbox)\b|^(?:תיבת הילוכים|גיר)/i,
+  passengerCapacity: /^passenger capacity\b|^(?:מקומות ישיבה)/i,
+  luggageCapacity: /^luggage capacity\b|^(?:מקום למזוודות)/i,
 } satisfies Record<string, RegExp>;
 
 export type LabelKey = keyof typeof L;
@@ -51,20 +63,27 @@ function looksLikeLabel(v: string): boolean {
   return Object.values(L).some(re => re.test(v)) && v.length < 25 && !/\d/.test(v);
 }
 
+// Separator between a label and its value: ':' / tab (table cell) / " - ".
+// A glued dash ("hotel-teaser", "car-img") is part of a word, not a separator.
+const SEPARATOR = /^(?:\s*[:：]|\t|\s+[-–]\s)/;
+
 export function findLabeled(lines: string[], label: RegExp, opts: { allowNoColon?: boolean } = {}): LabeledValue | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const m = label.exec(line);
     if (!m) continue;
     let rest = line.slice(m.index + m[0].length);
-    const hasColon = /^\s*[:：\-–]/.test(rest);
-    rest = rest.replace(/^\s*[:：\-–]?\s*/, '').trim();
+    const hasColon = SEPARATOR.test(rest);
+    if (!hasColon && /^[\w'-]/.test(rest)) continue; // the label is only the start of a word
+    // A table row holds one value per cell: stop at the next cell.
+    rest = rest.replace(/^(?:\s*[:：]\s*|\t|\s+[-–]\s+|\s+)/, '').split('\t')[0].trim();
     if (rest && (hasColon || opts.allowNoColon) && !looksLikeLabel(rest)) {
       return { value: rest, line, index: i };
     }
     // Label alone on its line (or followed only by ':') → value on next line.
-    if (!rest && i + 1 < lines.length && !looksLikeLabel(lines[i + 1])) {
-      return { value: lines[i + 1], line: `${line} ${lines[i + 1]}`, index: i + 1 };
+    const next = lines[i + 1]?.split('\t')[0].trim();
+    if (!rest && next && !looksLikeLabel(next)) {
+      return { value: next, line: `${line} ${next}`, index: i + 1 };
     }
   }
   return null;
@@ -94,15 +113,20 @@ export function extractReference(value: string): string | null {
 
 // Labeled reference first ("Booking reference: X"), then an inline phrase
 // anywhere ("Expedia itinerary # 123…").
-const INLINE_REF = /(?:itinerary|confirmation|booking|reservation|order)\s*(?:number|no\.?|#|code|reference)\s*:?\s*([A-Z0-9][A-Z0-9./-]{4,24})/i;
+const INLINE_REF = /(?:itinerary|confirmation|booking|reservation|order)\s*(?:number|no\.?|#|code|reference|id)\s*:?\s*([A-Z0-9][A-Z0-9./-]{4,24})/i;
+// "Your booking … is confirmed: #5550001234", "Booking #A1B2C3".
+const HASH_REF = /(?:booking|reservation|order|confirmation|confirmed)\b[^\n#]{0,60}?#\s?([A-Z0-9][A-Z0-9-]{4,24})/i;
 
 export function findReference(lines: string[], text: string): { value: string; line: string } | null {
   const hit = findLabeled(lines, L.bookingReference, { allowNoColon: true });
   const fromLabel = hit ? extractReference(hit.value) : null;
   if (fromLabel) return { value: fromLabel, line: hit!.line };
-  const m = INLINE_REF.exec(text);
-  const inline = m ? extractReference(m[1]) : null;
-  return inline ? { value: inline, line: m![0] } : null;
+  for (const re of [INLINE_REF, HASH_REF]) {
+    const m = re.exec(text);
+    const inline = m ? extractReference(m[1]) : null;
+    if (inline) return { value: inline, line: m![0] };
+  }
+  return null;
 }
 
 export function cleanValue(v: string, max = 160): string {

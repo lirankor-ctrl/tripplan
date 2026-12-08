@@ -31,6 +31,7 @@ export const StoredExtractedSchema = z.object({
     diffs: z.array(z.object({ field: z.string(), label: z.string(), existing: z.string(), incoming: z.string() })),
   }).optional(),
   saved_booking: z.record(z.string(), z.unknown()).optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();
 
 export type StoredExtracted = z.infer<typeof StoredExtractedSchema>;
@@ -44,10 +45,11 @@ export function parseStored(raw: unknown): StoredExtracted | null {
 
 // A secondary segment's price lives on the first segment, unless the user
 // typed a price for it during review.
-export function bookingFor(category: BookingCategory, fields: Record<string, string>, opts: { priceIncludedWith?: string; cancelled?: boolean }) {
+export function bookingFor(category: BookingCategory, fields: Record<string, string>, opts: { priceIncludedWith?: string; cancelled?: boolean; details?: Record<string, unknown> }) {
   return toBooking(category, fields, {
     priceIncludedWith: fields.totalPrice ? undefined : opts.priceIncludedWith,
     cancelled: opts.cancelled,
+    details: opts.details,
   });
 }
 
@@ -57,7 +59,7 @@ export function candidateFromStored(x: StoredExtracted, fields: Fields): Candida
   return {
     key: x.key ?? '', sourceRef: 's1', segmentIndex: 0, category: x.category, categoryCertain: true,
     isCancellation: x.isCancellation, fields, evidence: x.evidence, uncertain: {},
-    groupKey: x.groupKey, priceIncludedWith: x.priceIncludedWith,
+    groupKey: x.groupKey, priceIncludedWith: x.priceIncludedWith, details: x.details,
   };
 }
 
@@ -84,7 +86,7 @@ export function buildCommitPayload(args: {
     preferred_trip_id: args.preferredTripId ?? null,
     sources: [{ ref: 's1', kind: 'text', description: args.source.description.slice(0, 200), sha256: args.source.sha256, raw_text: args.source.rawText }],
     items: analyzed.map((a, position) => {
-      const payload = bookingFor(a.category, a.fields, { priceIncludedWith: a.priceIncludedWith });
+      const payload = bookingFor(a.category, a.fields, { priceIncludedWith: a.priceIncludedWith, details: a.details });
       const identical = a.duplicate?.kind === 'identical';
       const extracted: StoredExtracted = {
         category: a.category, categoryCertain: a.categoryCertain, isCancellation: a.isCancellation,
@@ -92,6 +94,7 @@ export function buildCommitPayload(args: {
         priceIncludedWith: a.priceIncludedWith, groupKey: a.groupKey, key: a.key,
         suggestedTrip: a.trip.suggestedTrip, candidateTripIds: a.trip.candidateTripIds,
         duplicate: a.duplicate,
+        details: a.details,
       };
       return {
         source_ref: 's1',

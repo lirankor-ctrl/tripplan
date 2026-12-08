@@ -28,20 +28,37 @@ const DOC_CATEGORY: Record<BookingCategory, DocumentCategory> = {
 
 const num = (v?: string) => (v && Number.isFinite(Number(v)) ? Number(v) : undefined);
 
-export function priceText(f: Fields): string | undefined {
+// The amount that counts as the trip expense: the booking total plus
+// mandatory charges paid locally (visitor's tax). Deposit holds, penalties,
+// points and ancillary documents are never part of it.
+export function expenseAmount(f: Fields): number | undefined {
   const total = num(f.totalPrice);
-  if (total == null || !f.currency) return undefined;
-  return formatMoney(total, f.currency);
+  if (total == null) return undefined;
+  return Math.round((total + (num(f.extraCharges) ?? 0)) * 100) / 100;
 }
 
-function payment(f: Fields): PaymentDetails | undefined {
+export function priceText(f: Fields): string | undefined {
+  const amount = expenseAmount(f);
+  if (amount == null || !f.currency) return undefined;
+  return formatMoney(amount, f.currency);
+}
+
+export function paymentFromFields(f: Fields): PaymentDetails | undefined {
   const p: PaymentDetails = {
     currency: f.currency || undefined,
     total: num(f.totalPrice), deposit: num(f.deposit), paid: num(f.paidAmount),
     balance: num(f.balanceDue), refund: num(f.refundAmount),
     status: (['paid', 'partial', 'unpaid', 'refunded'].includes(f.paymentStatus) ? f.paymentStatus : undefined) as PaymentDetails['status'],
+    extras: num(f.extraCharges) != null ? [{ label: f.extraChargesLabel || 'חיובים נוספים', amount: num(f.extraCharges)! }] : undefined,
+    securityDeposit: num(f.securityDeposit),
+    securityDepositCurrency: f.securityDeposit ? f.securityDepositCurrency || f.currency || undefined : undefined,
+    points: num(f.points), pointsProgram: f.points ? f.pointsProgram || undefined : undefined,
+    fareValue: num(f.fareValue),
+    ancillaries: num(f.ancillaryAmount) != null
+      ? [{ label: f.ancillaryDescription || 'שירות נלווה', amount: num(f.ancillaryAmount)!, currency: f.ancillaryCurrency || f.currency || undefined }]
+      : undefined,
   };
-  return Object.values(p).some(v => v !== undefined) ? p : undefined;
+  return Object.values(p).some(v => v !== undefined) ? (compact(p) as PaymentDetails) : undefined;
 }
 
 function compact<T extends object>(o: T): T | undefined {
@@ -60,10 +77,14 @@ function sameCountry(a?: string, b?: string): boolean {
   return !!ca && ca === cb;
 }
 
-export function toBooking(category: BookingCategory, f: Fields, opts: { priceIncludedWith?: string; cancelled?: boolean } = {}): BookingPayload {
+type Extra = Record<string, unknown> | undefined;
+
+export function toBooking(category: BookingCategory, f: Fields, opts: { priceIncludedWith?: string; cancelled?: boolean; details?: Extra } = {}): BookingPayload {
+  const x = opts.details ?? {};
+  const list = (k: string) => (Array.isArray(x[k]) ? (x[k] as unknown[]) : undefined);
   const table = targetTableFor(category);
   const price = opts.priceIncludedWith ? undefined : priceText(f);
-  const pay = opts.priceIncludedWith ? undefined : payment(f);
+  const pay = opts.priceIncludedWith ? undefined : paymentFromFields(f);
   const common = {
     booking_reference: f.bookingReference || undefined,
     provider: f.provider || undefined,
@@ -79,7 +100,18 @@ export function toBooking(category: BookingCategory, f: Fields, opts: { priceInc
       priceIncludedWith: opts.priceIncludedWith,
       terminal: f.terminal, arrivalTerminal: f.arrivalTerminal, baggage: f.baggage,
       passengers: f.passengers, seats: f.seats,
-      extra: compact({ fromName: f.fromName, toName: f.toName, vehicle: f.vehicle, insurance: f.insurance }) as Record<string, string> | undefined,
+      cabinClass: f.cabinClass, segmentStatus: f.segmentStatus, duration: f.duration,
+      operatedBy: f.operatedBy && f.operatedBy !== f.carrier ? f.operatedBy : undefined,
+      freeCancellationUntil: f.freeCancellationUntil,
+      car: isCar ? compact({
+        vehicle: f.vehicle, models: f.models, transmission: f.transmission,
+        passengerCapacity: num(f.passengerCapacity), luggageCapacity: num(f.luggageCapacity),
+        rentalDays: num(f.rentalDays), insurance: f.insurance, deductible: f.deductible,
+        mileage: f.mileage, fuelPolicy: f.fuelPolicy,
+        inclusions: list('inclusions') as string[] | undefined, offers: list('offers') as string[] | undefined,
+        priceNote: typeof x.priceNote === 'string' ? x.priceNote : undefined,
+      }) : undefined,
+      extra: compact({ fromName: f.fromName, toName: f.toName }) as Record<string, string> | undefined,
     });
     return {
       ...base, table, hasExpense: !!price,
@@ -105,9 +137,18 @@ export function toBooking(category: BookingCategory, f: Fields, opts: { priceInc
       booking: {
         hotel_name: f.name || undefined, city: f.city || undefined,
         arrival_date: f.checkIn || undefined, departure_date: f.checkOut || undefined,
-        notes: notesFrom([['כתובת', f.address], ['חדר', f.roomType], ['אורחים', f.guests], ['ביטול', f.cancellationPolicy]]),
+        notes: notesFrom([['כתובת', f.address], ['חדר', [f.roomName, f.roomType].filter(Boolean).join(' · ') || undefined], ['אורחים', f.guests], ['ביטול', f.cancellationPolicy]]),
         price,
-        details: compact({ payment: pay, address: f.address, roomType: f.roomType, guests: f.guests, cancellationPolicy: f.cancellationPolicy }),
+        details: compact({
+          payment: pay, address: f.address, roomType: f.roomType, roomName: f.roomName,
+          guests: f.guests, guestsDetail: f.guestsDetail, rooms: num(f.rooms), nights: num(f.nights),
+          checkInTime: f.checkInTime, checkOutTime: f.checkOutTime, mealPlan: f.mealPlan, amenities: f.amenities,
+          cancellationPolicy: f.cancellationPolicy, freeCancellationUntil: f.freeCancellationUntil,
+          cancellationTiers: list('cancellationTiers') as BookingDetails['cancellationTiers'],
+          cancellationNotes: list('cancellationNotes') as string[] | undefined,
+          inclusions: list('inclusions') as string[] | undefined,
+          phone: f.phone, website: f.website, email: f.hotelEmail,
+        }),
         ...common,
       },
     };

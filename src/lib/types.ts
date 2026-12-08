@@ -18,6 +18,41 @@ export interface PaymentDetails {
   refund?: number;
   taxes?: number;
   status?: 'paid' | 'partial' | 'unpaid' | 'refunded';
+  // Mandatory charges paid locally (visitor's tax) — included in the price.
+  extras?: Array<{ label: string; amount: number }>;
+  // Refundable hold on the card — never an expense.
+  securityDeposit?: number;
+  securityDepositCurrency?: string;
+  // Paid with loyalty points: `total` is the cash part, fareValue the ticket valuation.
+  points?: number;
+  pointsProgram?: string;
+  fareValue?: number;
+  // Separate service documents (EMD) — shown, never added automatically.
+  ancillaries?: Array<{ label: string; amount: number; currency?: string }>;
+}
+
+export interface CancellationTier {
+  from?: string;
+  percent?: number;
+  amount?: number;
+  currency?: string;
+  description?: string;
+}
+
+export interface CarRentalDetails {
+  vehicle?: string;
+  models?: string;
+  transmission?: string;
+  passengerCapacity?: number;
+  luggageCapacity?: number;
+  rentalDays?: number;
+  insurance?: string;
+  deductible?: string;
+  mileage?: string;
+  fuelPolicy?: string;
+  inclusions?: string[];
+  offers?: string[];
+  priceNote?: string;
 }
 
 export interface BookingDetails {
@@ -35,6 +70,27 @@ export interface BookingDetails {
   cancellationPolicy?: string;
   address?: string;
   extra?: Record<string, string>;
+  // Imported details (all optional; manually created bookings have none).
+  cabinClass?: string;
+  segmentStatus?: string;
+  duration?: string;
+  operatedBy?: string;
+  roomName?: string;
+  guestsDetail?: string;
+  rooms?: number;
+  nights?: number;
+  checkInTime?: string;
+  checkOutTime?: string;
+  mealPlan?: string;
+  amenities?: string;
+  phone?: string;
+  website?: string;
+  email?: string;
+  freeCancellationUntil?: string;
+  cancellationTiers?: CancellationTier[];
+  cancellationNotes?: string[];
+  inclusions?: string[];
+  car?: CarRentalDetails;
 }
 
 export interface BookingMeta {

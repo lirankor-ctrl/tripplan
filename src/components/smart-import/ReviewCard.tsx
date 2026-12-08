@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
 import { FieldEditor } from './FieldEditor';
+import { ExpenseSummary } from './ExpenseSummary';
 import { ITEM_STATUS, modulePath } from './labels';
 import { useReviewActions } from './useReviewActions';
 import { AlertTriangle, ArrowLeftRight, Ban, Check, ExternalLink, FileText, Loader2, Plus, SkipForward } from 'lucide-react';
@@ -48,7 +49,7 @@ export function ReviewCard({ item, trips, onChanged, onTripCreated, onShowSource
     for (const k of missingRequired(x.category, fields)) out[k] = issueMessage('missing', fieldLabel(x.category, k));
     return out;
   }, [x, fields]);
-  const generalIssues = item.issues.filter(i => !i.field && i.code !== 'trip_unclear');
+  const generalIssues = item.issues.filter(i => !i.field && i.code !== 'trip_unclear' && i.code !== 'payment_unclear');
   const missing = missingRequired(x.category, fields);
   const dup = x.duplicate;
   const candidateTrips = x.candidateTripIds.length ? trips.filter(t => x.candidateTripIds.includes(t.id)) : [];
@@ -78,8 +79,8 @@ export function ReviewCard({ item, trips, onChanged, onTripCreated, onShowSource
           </div>
         </div>
 
-        {open && generalIssues.map(i => (
-          <p key={i.code} className="flex items-start gap-2 text-sm text-amber-800 bg-amber-50 rounded-xl px-3 py-2">
+        {open && generalIssues.map((i, idx) => (
+          <p key={`${i.code}-${idx}`} className="flex items-start gap-2 text-sm text-amber-800 bg-amber-50 rounded-xl px-3 py-2">
             <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{i.message ?? issueMessage(i.code as IssueCode)}
           </p>
         ))}
@@ -102,6 +103,8 @@ export function ReviewCard({ item, trips, onChanged, onTripCreated, onShowSource
           <>
             <FieldEditor category={x.category} fields={fields} flagged={flagged} evidence={x.evidence} disabled={a.busy}
               onChange={(k, v) => setFields(prev => ({ ...prev, [k]: v }))} />
+
+            <ExpenseSummary fields={fields} includedElsewhere={!!x.priceIncludedWith} />
 
             <div className="space-y-2">
               <label htmlFor={`trip-${item.id}`} className="block text-xs font-medium text-gray-600">טיול <span className="text-red-500">*</span></label>

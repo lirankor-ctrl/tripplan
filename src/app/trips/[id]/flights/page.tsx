@@ -12,10 +12,12 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { Badge } from '@/components/ui/Badge';
 import { FlightForm } from '@/components/flights/FlightForm';
+import { CarRentalCard } from '@/components/flights/CarRentalCard';
+import { SourceViewer } from '@/components/smart-import/SourceViewer';
 import { TRANSPORT_ICONS, TRANSPORT_LABELS, transportTypeOf } from '@/lib/transport';
 import { Plus, Pencil, Trash2, Map as MapIcon } from 'lucide-react';
 
-function TransportCard({ flight, onEdit, onDelete }: { flight: Flight; onEdit: () => void; onDelete: () => void }) {
+function TransportCard({ flight, onEdit, onDelete, onShowSource }: { flight: Flight; onEdit: () => void; onDelete: () => void; onShowSource?: () => void }) {
   const t: TransportType = transportTypeOf(flight.transportType);
   // Static lookup (not a function call) so the static-components lint rule
   // accepts the JSX usage below.
@@ -99,9 +101,27 @@ function TransportCard({ flight, onEdit, onDelete }: { flight: Flight; onEdit: (
           </div>
         </div>
 
-        <BookingInfo item={flight} price={flight.price} />
+        <SegmentFacts flight={flight} />
+        <BookingInfo item={flight} price={flight.price} onShowSource={onShowSource} />
       </CardBody>
     </Card>
+  );
+}
+
+// Imported per-segment facts (class, seat, baggage …), one compact line.
+function SegmentFacts({ flight }: { flight: Flight }) {
+  const d = flight.details;
+  if (!d) return null;
+  const terminals = [d.terminal && `טרמינל ${d.terminal}`, d.arrivalTerminal && `נחיתה: טרמינל ${d.arrivalTerminal}`].filter(Boolean).join(' · ');
+  const facts = [
+    d.cabinClass, d.seats && `מושב ${d.seats}`, d.baggage && `כבודה ${d.baggage}`, terminals || undefined,
+    d.duration && `משך ${d.duration}`, d.segmentStatus === 'confirmed' ? 'מאושר' : d.segmentStatus,
+  ].filter(Boolean) as string[];
+  if (!facts.length) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-1.5" dir="rtl">
+      {facts.map(f => <span key={f} className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-600" dir="auto">{f}</span>)}
+    </div>
   );
 }
 
@@ -113,6 +133,7 @@ export default function FlightsPage() {
   const [showAdd, setShowAdd] = useState(false);
   const [editFlight, setEditFlight] = useState<Flight | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [sourceId, setSourceId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,16 +204,27 @@ export default function FlightsPage() {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {sortedFlights.map(f => (
+          {sortedFlights.map(f => (f.details?.car ? (
+            <CarRentalCard
+              key={f.id}
+              flight={f}
+              onEdit={() => setEditFlight(f)}
+              onDelete={() => setDeleteId(f.id)}
+              onShowSource={f.importSourceId ? () => setSourceId(f.importSourceId!) : undefined}
+            />
+          ) : (
             <TransportCard
               key={f.id}
               flight={f}
               onEdit={() => setEditFlight(f)}
               onDelete={() => setDeleteId(f.id)}
+              onShowSource={f.importSourceId ? () => setSourceId(f.importSourceId!) : undefined}
             />
-          ))}
+          )))}
         </div>
       )}
+
+      <SourceViewer sourceId={sourceId} onClose={() => setSourceId(null)} />
 
       <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="הוסף נסיעה">
         <FlightForm tripId={id} tripDefaultDate={tripDefaultDate} onSubmit={handleAdd} onCancel={() => setShowAdd(false)} />

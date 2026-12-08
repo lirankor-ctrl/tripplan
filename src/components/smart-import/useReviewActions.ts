@@ -27,7 +27,7 @@ export function useReviewActions(item: ImportItem, onChanged: () => void) {
   };
 
   const save = (tripId: string, fields: Fields, force = false) => guard(async () => {
-    const p = bookingFor(x.category, fields, { priceIncludedWith: x.priceIncludedWith });
+    const p = bookingFor(x.category, fields, { priceIncludedWith: x.priceIncludedWith, details: x.details });
     const result = await saveItem({
       itemId: item.id, tripId, table: p.table, booking: p.booking, fingerprint: fingerprint(candidateFromStored(x, fields)),
       hasExpense: p.hasExpense, docCategory: p.docCategory, docName: p.docName, force,
@@ -39,7 +39,7 @@ export function useReviewActions(item: ImportItem, onChanged: () => void) {
   const update = (fields: Fields) => guard(async () => {
     const dup = x.duplicate;
     if (!dup || !item.tripId) return;
-    const p = bookingFor(x.category, fields, { priceIncludedWith: x.priceIncludedWith });
+    const p = bookingFor(x.category, fields, { priceIncludedWith: x.priceIncludedWith, details: x.details });
     const patch = buildUpdatePatch(dup.diffs, p.booking, await existingDetails(item.tripId, dup.table, dup.id));
     await applyUpdate({ itemId: item.id, table: dup.table, targetId: dup.id, patch, action: 'update' });
     onChanged();

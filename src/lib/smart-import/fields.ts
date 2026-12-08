@@ -11,6 +11,8 @@ export interface FieldSpec {
   label: string;
   type: FieldType;
   required?: boolean;
+  // Shown under "more details" unless it has a value or needs attention.
+  secondary?: boolean;
 }
 
 const PRICE_FIELDS: FieldSpec[] = [
@@ -21,6 +23,14 @@ const PRICE_FIELDS: FieldSpec[] = [
   { key: 'balanceDue', label: 'יתרה לתשלום', type: 'amount' },
   { key: 'refundAmount', label: 'החזר', type: 'amount' },
   { key: 'paymentStatus', label: 'סטטוס תשלום', type: 'payment' },
+  { key: 'extraCharges', label: 'חיובי חובה נוספים (במקום)', type: 'amount', secondary: true },
+  { key: 'extraChargesLabel', label: 'פירוט החיובים הנוספים', type: 'text', secondary: true },
+  { key: 'securityDeposit', label: 'פיקדון מוחזר (לא נספר)', type: 'amount', secondary: true },
+  { key: 'points', label: 'נקודות ששולמו', type: 'number', secondary: true },
+  { key: 'pointsProgram', label: 'תוכנית נקודות', type: 'text', secondary: true },
+  { key: 'fareValue', label: 'שווי הכרטיס (לא ההוצאה)', type: 'amount', secondary: true },
+  { key: 'ancillaryAmount', label: 'שירות נלווה (לא נספר)', type: 'amount', secondary: true },
+  { key: 'ancillaryDescription', label: 'שירות נלווה', type: 'text', secondary: true },
 ];
 
 const REF: FieldSpec = { key: 'bookingReference', label: 'מספר הזמנה', type: 'text' };
@@ -49,10 +59,15 @@ export const FIELD_SPECS: Record<BookingCategory, FieldSpec[]> = {
     { key: 'departureTime', label: 'שעת המראה (מקומית)', type: 'time', required: true },
     { key: 'arrivalDate', label: 'תאריך נחיתה', type: 'date' },
     { key: 'arrivalTime', label: 'שעת נחיתה (מקומית)', type: 'time' },
-    { key: 'terminal', label: 'טרמינל', type: 'text' },
+    { key: 'terminal', label: 'טרמינל המראה', type: 'text' },
+    { key: 'arrivalTerminal', label: 'טרמינל נחיתה', type: 'text', secondary: true },
     REF, PROVIDER,
+    { key: 'cabinClass', label: 'מחלקה', type: 'text', secondary: true },
+    { key: 'seats', label: 'מושב', type: 'text', secondary: true },
     { key: 'passengers', label: 'נוסעים', type: 'text' },
     { key: 'baggage', label: 'כבודה', type: 'text' },
+    { key: 'segmentStatus', label: 'סטטוס הטיסה', type: 'text', secondary: true },
+    { key: 'duration', label: 'משך', type: 'text', secondary: true },
     ...PRICE_FIELDS,
   ],
   train: [...TRANSPORT_FIELDS('חברת רכבת', 'תחנת מוצא', 'תחנת יעד'), ...PRICE_FIELDS],
@@ -68,7 +83,16 @@ export const FIELD_SPECS: Record<BookingCategory, FieldSpec[]> = {
     { key: 'returnLocation', label: 'מקום החזרה', type: 'text' },
     { key: 'returnDate', label: 'תאריך החזרה', type: 'date', required: true },
     { key: 'returnTime', label: 'שעת החזרה', type: 'time' },
-    { key: 'insurance', label: 'ביטוח', type: 'text' },
+    { key: 'insurance', label: 'ביטוח / הגנה', type: 'text' },
+    { key: 'models', label: 'דגמים אפשריים', type: 'text', secondary: true },
+    { key: 'transmission', label: 'תיבת הילוכים', type: 'text', secondary: true },
+    { key: 'passengerCapacity', label: 'מקומות ישיבה', type: 'number', secondary: true },
+    { key: 'luggageCapacity', label: 'מזוודות', type: 'number', secondary: true },
+    { key: 'rentalDays', label: 'ימי השכרה', type: 'number', secondary: true },
+    { key: 'deductible', label: 'השתתפות עצמית', type: 'text', secondary: true },
+    { key: 'mileage', label: "קילומטראז'", type: 'text', secondary: true },
+    { key: 'fuelPolicy', label: 'מדיניות דלק', type: 'text', secondary: true },
+    { key: 'freeCancellationUntil', label: 'ביטול חינם עד', type: 'date', secondary: true },
     REF, PROVIDER,
     ...PRICE_FIELDS,
   ],
@@ -77,11 +101,20 @@ export const FIELD_SPECS: Record<BookingCategory, FieldSpec[]> = {
     { key: 'city', label: 'עיר', type: 'text' },
     { key: 'address', label: 'כתובת', type: 'text' },
     { key: 'checkIn', label: "צ'ק אין", type: 'date', required: true },
+    { key: 'checkInTime', label: "שעת צ'ק אין", type: 'time', secondary: true },
     { key: 'checkOut', label: "צ'ק אאוט", type: 'date', required: true },
+    { key: 'checkOutTime', label: "שעת צ'ק אאוט", type: 'time', secondary: true },
     { key: 'nights', label: 'לילות', type: 'number' },
-    { key: 'guests', label: 'אורחים', type: 'text' },
-    { key: 'roomType', label: 'סוג חדר', type: 'text' },
+    { key: 'rooms', label: 'חדרים', type: 'number' },
+    { key: 'guests', label: 'אורחים', type: 'number' },
+    { key: 'roomName', label: 'שם החדר', type: 'text' },
+    { key: 'roomType', label: 'סוג חדר', type: 'text', secondary: true },
+    { key: 'mealPlan', label: 'ארוחות', type: 'text', secondary: true },
+    { key: 'amenities', label: 'מאפיינים חשובים', type: 'text', secondary: true },
     { key: 'cancellationPolicy', label: 'מדיניות ביטול', type: 'text' },
+    { key: 'freeCancellationUntil', label: 'ביטול חינם עד', type: 'date', secondary: true },
+    { key: 'phone', label: 'טלפון המלון', type: 'text', secondary: true },
+    { key: 'website', label: 'אתר המלון', type: 'text', secondary: true },
     REF, PROVIDER,
     ...PRICE_FIELDS,
   ],

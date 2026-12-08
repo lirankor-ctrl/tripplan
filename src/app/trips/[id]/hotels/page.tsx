@@ -3,15 +3,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Flight, Hotel, Trip } from '@/lib/types';
 import { flightsStorage, hotelsStorage, tripsStorage } from '@/lib/storage';
-import { formatDate, getTripDefaultDate, sortByDate } from '@/lib/utils';
+import { getTripDefaultDate, sortByDate } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
-import { Card, CardBody } from '@/components/ui/Card';
-import { BookingInfo } from '@/components/ui/BookingInfo';
+import { HotelCard } from '@/components/hotels/HotelCard';
+import { SourceViewer } from '@/components/smart-import/SourceViewer';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { HotelForm } from '@/components/hotels/HotelForm';
-import { Plus, Hotel as HotelIcon, Pencil, Trash2, MapPin, Calendar } from 'lucide-react';
+import { Plus, Hotel as HotelIcon } from 'lucide-react';
 
 export default function HotelsPage() {
   const { id } = useParams<{ id: string }>();
@@ -22,6 +22,7 @@ export default function HotelsPage() {
   const [showAdd, setShowAdd] = useState(false);
   const [editHotel, setEditHotel] = useState<Hotel | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [sourceId, setSourceId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,53 +90,18 @@ export default function HotelsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {sortedHotels.map(hotel => (
-            <Card key={hotel.id}>
-              <CardBody className="p-5" dir="rtl">
-                <div className="flex items-start justify-between mb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-purple-50 rounded-xl flex items-center justify-center">
-                      <HotelIcon className="w-5 h-5 text-purple-500" />
-                    </div>
-                    <div>
-                      <h3 className="font-semibold text-gray-900">{hotel.hotelName || 'מלון ללא שם'}</h3>
-                      {hotel.city && (
-                        <div className="flex items-center gap-1 text-gray-500 text-sm">
-                          <MapPin className="w-3 h-3" />
-                          {hotel.city}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex gap-1 flex-shrink-0">
-                    <button onClick={() => setEditHotel(hotel)} aria-label="ערוך" className="p-2.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 min-w-[40px] min-h-[40px] flex items-center justify-center">
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button onClick={() => setDeleteId(hotel.id)} aria-label="מחק" className="p-2.5 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 min-w-[40px] min-h-[40px] flex items-center justify-center">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {(hotel.arrivalDate || hotel.departureDate) && (
-                  <div className="flex items-center gap-2 text-sm text-gray-600 mb-2">
-                    <Calendar className="w-4 h-4 text-purple-400" />
-                    <span>
-                      {hotel.arrivalDate && formatDate(hotel.arrivalDate)}
-                      {hotel.arrivalDate && hotel.departureDate && ' — '}
-                      {hotel.departureDate && formatDate(hotel.departureDate)}
-                    </span>
-                  </div>
-                )}
-
-                {hotel.notes && <p className="text-sm text-gray-500 bg-gray-50 rounded-lg px-3 py-2 mt-2">{hotel.notes}</p>}
-
-                <BookingInfo item={hotel} price={hotel.price} />
-              </CardBody>
-            </Card>
+            <HotelCard
+              key={hotel.id}
+              hotel={hotel}
+              onEdit={() => setEditHotel(hotel)}
+              onDelete={() => setDeleteId(hotel.id)}
+              onShowSource={hotel.importSourceId ? () => setSourceId(hotel.importSourceId!) : undefined}
+            />
           ))}
         </div>
       )}
 
+      <SourceViewer sourceId={sourceId} onClose={() => setSourceId(null)} />
       <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="הוסף מלון">
         <HotelForm tripId={id} tripDefaultDate={tripDefaultDate} onSubmit={handleAdd} onCancel={() => setShowAdd(false)} />
       </Modal>
