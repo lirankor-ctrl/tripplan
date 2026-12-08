@@ -11,6 +11,7 @@ import { TripCalendar } from '@/components/calendar/TripCalendar';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { printWithMode } from '@/lib/print';
+import { displayPrice } from '@/lib/expenses';
 import { TRANSPORT_ICONS, transportTypeOf } from '@/lib/transport';
 import {
   Plane, Hotel as HotelIcon, UtensilsCrossed,
@@ -141,7 +142,7 @@ export default function ExportPage() {
                     {f.departureDate && (
                       <span className="text-gray-600">{formatDate(f.departureDate)}{f.departureTime ? ` ${f.departureTime}` : ''}</span>
                     )}
-                    {f.price && <span className="text-green-600 font-semibold mr-auto">₪{f.price}</span>}
+                    {f.price && <span className="text-green-600 font-semibold mr-auto">{displayPrice(f.price)}</span>}
                   </div>
                 );
               })}
@@ -161,7 +162,7 @@ export default function ExportPage() {
                       {h.hotelName || 'מלון'}
                       {h.city && ` — ${h.city}`}
                     </span>
-                    {h.price && <span className="text-green-600 font-semibold">₪{h.price}</span>}
+                    {h.price && <span className="text-green-600 font-semibold">{displayPrice(h.price)}</span>}
                   </div>
                   {(h.arrivalDate || h.departureDate) && (
                     <p className="text-gray-600 mt-1">

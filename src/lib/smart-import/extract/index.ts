@@ -1,0 +1,129 @@
+// Entry point of the deterministic extraction engine.
+//
+//   normalize → split into confirmations → per confirmation:
+//     strong structured extractors (flights, hotels, car rentals) →
+//     otherwise score the remaining categories and run the best one.
+//
+// New provider-specific logic plugs in through reference.ts (detection and
+// classification bias) and the label dictionary in labels.ts.
+
+import type { BookingCategory, Candidate, ExtractionResult } from '../types';
+import { detectNumericOrder, findDates } from '../dates';
+import { detectProviders } from '../reference';
+import { isMostlyHebrew, normalizeText, splitSegments, toLines } from '../text';
+import type { SegmentContext } from './common';
+import { extractFlights } from './flight';
+import { extractHotel, hasHotelSignals } from './hotel';
+import { extractCar, hasCarSignals } from './car';
+import { ACTIVITY_CUE, RESTAURANT_CUE, extractActivity, extractRestaurant } from './events';
+import { GROUND_CUES, extractGround } from './ground';
+import { INSURANCE_CUE, extractInsurance } from './insurance';
+
+const CANCEL_LINE = /\b(?:has been|was|is now|successfully)\s+cancell?ed\b|\bcancell?ation (?:confirmation|confirmed)\b|\bbooking cancell?ed\b|\breservation cancell?ed\b|\bcancell?ed (?:booking|reservation|order)\b|ההזמנה בוטלה|בוטלה בהצלחה|אישור ביטול|ביטול הזמנה מס/i;
+const NOT_CANCEL = /free cancell?ation|cancell?ation policy|cancel (?:for free|up to|before)|ביטול חינם|מדיניות ביטול|ניתן לבטל/i;
+const STRICT_CHECKIN = /check[- ]?in|צ['׳]?ק[- ]?אין/i;
+const TRANSFER_ONLY = /transfer|shuttle|chauffeur|private driver|הסעה/i;
+const RENTAL_WORD = /rental|hire|rent a car|השכרת|השכרה/i;
+
+function isCancellation(text: string): boolean {
+  return text.split('\n').some(l => CANCEL_LINE.test(l) && !NOT_CANCEL.test(l));
+}
+
+function count(re: RegExp, text: string): number {
+  return (text.match(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)) ?? []).length;
+}
+
+function buildContext(text: string, segmentIndex: number, sourceRef: string): SegmentContext {
+  const hebrew = isMostlyHebrew(text);
+  const order = detectNumericOrder(text, hebrew);
+  return {
+    text,
+    lines: toLines(text),
+    order,
+    hebrew,
+    dates: findDates(text, order),
+    providers: detectProviders(text),
+    segmentIndex,
+    sourceRef,
+    isCancellation: isCancellation(text),
+  };
+}
+
+// Score the categories that have no strong structural signature.
+function fallbackCategory(ctx: SegmentContext): { category: BookingCategory; certain: boolean } | null {
+  const bias = (kind: string) => (ctx.providers.some(p => p.kind === kind) ? 3 : 0);
+  const scores: Array<[BookingCategory, number]> = [
+    ['restaurant', count(RESTAURANT_CUE, ctx.text) + bias('restaurant')],
+    ['activity', count(ACTIVITY_CUE, ctx.text) + bias('activity')],
+    ['insurance', count(INSURANCE_CUE, ctx.text) * 2 + bias('insurance')],
+    ...GROUND_CUES.map(([cat, re]) => [cat, count(re, ctx.text) + bias(cat)] as [BookingCategory, number]),
+  ];
+  scores.sort((a, b) => b[1] - a[1]);
+  if (scores[0][1] === 0) return null;
+  return { category: scores[0][0], certain: scores[0][1] - scores[1][1] >= 2 };
+}
+
+const PRICE_KEYS = ['totalPrice', 'currency', 'deposit', 'paidAmount', 'balanceDue', 'refundAmount', 'paymentStatus'];
+
+// A confirmation holding several bookings (e.g. flight + hotel package) with
+// one price: keep the price once, on the first booking, and ask the user to
+// confirm it — never count it per booking.
+function dedupeSharedPrice(found: Candidate[]): Candidate[] {
+  const priced = found.filter(c => c.fields.totalPrice && !c.priceIncludedWith);
+  const groups = new Set(priced.map(c => c.groupKey ?? c.key));
+  if (groups.size < 2) return found;
+  const owner = priced[0];
+  const sameTotal = priced.every(c => c.fields.totalPrice === owner.fields.totalPrice && c.fields.currency === owner.fields.currency);
+  if (!sameTotal) return found;
+  owner.uncertain.totalPrice = 'price_unclear';
+  for (const c of priced.slice(1)) {
+    for (const k of PRICE_KEYS) { delete c.fields[k]; delete c.evidence[k]; delete c.uncertain[k]; }
+    c.priceIncludedWith = owner.key;
+  }
+  return found;
+}
+
+function extractSegment(ctx: SegmentContext): Candidate[] {
+  return dedupeSharedPrice(extractStructuredOrFallback(ctx));
+}
+
+function extractStructuredOrFallback(ctx: SegmentContext): Candidate[] {
+  const found: Candidate[] = [];
+  const flights = extractFlights(ctx);
+  found.push(...flights);
+
+  if (hasHotelSignals(ctx) && (!flights.length || STRICT_CHECKIN.test(ctx.text))) {
+    found.push(...extractHotel(ctx));
+  }
+  const transferOnly = TRANSFER_ONLY.test(ctx.text) && !RENTAL_WORD.test(ctx.text);
+  if (!transferOnly && hasCarSignals(ctx) && (!flights.length || RENTAL_WORD.test(ctx.text))) {
+    found.push(...extractCar(ctx));
+  }
+  if (found.length) return found;
+
+  const fallback = fallbackCategory(ctx);
+  if (!fallback) return [];
+  let result: Candidate[] = [];
+  switch (fallback.category) {
+    case 'restaurant': result = extractRestaurant(ctx); break;
+    case 'activity': result = extractActivity(ctx); break;
+    case 'insurance': result = extractInsurance(ctx); break;
+    default: result = extractGround(ctx, fallback.category);
+  }
+  if (!result.length && fallback.category !== 'activity') result = extractActivity(ctx);
+  return result.map(c => ({ ...c, categoryCertain: c.categoryCertain && fallback.certain }));
+}
+
+export function extractBookings(rawText: string, sourceRef = 's1'): ExtractionResult {
+  const text = normalizeText(rawText);
+  const segments = splitSegments(text);
+  const list = segments.length ? segments : [text];
+  const candidates: Candidate[] = [];
+  const notes: string[] = [];
+  list.forEach((segment, i) => {
+    const found = extractSegment(buildContext(segment, i, sourceRef));
+    if (!found.length) notes.push(list.length > 1 ? `לא זוהתה הזמנה בקטע ${i + 1}` : 'לא זוהתה הזמנה בטקסט');
+    candidates.push(...found);
+  });
+  return { candidates, segmentCount: list.length, notes };
+}

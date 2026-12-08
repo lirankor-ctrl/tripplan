@@ -6,6 +6,7 @@ import { flightsStorage, hotelsStorage, tripsStorage } from '@/lib/storage';
 import { formatDate, getTripDefaultDate, sortByDate } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
+import { BookingInfo } from '@/components/ui/BookingInfo';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
@@ -128,9 +129,7 @@ export default function HotelsPage() {
 
                 {hotel.notes && <p className="text-sm text-gray-500 bg-gray-50 rounded-lg px-3 py-2 mt-2">{hotel.notes}</p>}
 
-                {hotel.price && (
-                  <p className="text-sm font-semibold text-green-600 mt-2 text-right">₪{hotel.price}</p>
-                )}
+                <BookingInfo item={hotel} price={hotel.price} />
               </CardBody>
             </Card>
           ))}

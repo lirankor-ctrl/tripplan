@@ -4,6 +4,7 @@
 // already fetched via the existing storage layer.
 
 import { ActivityType, Event, Flight, Hotel, Restaurant, TransportType, TripDocument, DocumentCategory } from './types';
+import { bookingExpense } from './expenses';
 
 export type TimelineCategory = 'flight' | 'hotel-checkin' | 'hotel-checkout' | 'restaurant' | 'activity';
 
@@ -20,6 +21,10 @@ export interface TimelineItem {
 // Hotels have no time field (only arrivalDate/departureDate) — check-in and
 // check-out always come back with time: undefined, so they land in the
 // caller's "Any Time Today" bucket rather than a fabricated hour.
+// Cancelled bookings stay visible (never hidden or deleted) but are marked.
+const mark = (title: string, item: { bookingStatus?: string }) =>
+  item.bookingStatus === 'cancelled' ? `(בוטל) ${title}` : title;
+
 export function buildDayTimeline(
   dateStr: string,
   flights: Flight[],
@@ -36,8 +41,8 @@ export function buildDayTimeline(
       time: f.departureTime || undefined,
       category: 'flight',
       transportType: f.transportType,
-      title: [f.departureAirport, f.arrivalAirport].filter(Boolean).join(' → ') || 'נסיעה',
-      subtitle: f.airline || undefined,
+      title: mark([f.departureAirport, f.arrivalAirport].filter(Boolean).join(' → ') || 'נסיעה', f),
+      subtitle: [f.airline, f.flightNumber, f.arrivalTime && `הגעה ${f.arrivalTime}${f.arrivalDate && f.arrivalDate !== f.departureDate ? ' (+1)' : ''}`].filter(Boolean).join(' · ') || undefined,
     });
   });
 
@@ -46,7 +51,7 @@ export function buildDayTimeline(
       items.push({
         id: `${h.id}_checkin`,
         category: 'hotel-checkin',
-        title: h.hotelName ? `צ'ק אין: ${h.hotelName}` : "צ'ק אין למלון",
+        title: mark(h.hotelName ? `צ'ק אין: ${h.hotelName}` : "צ'ק אין למלון", h),
         subtitle: h.city || undefined,
       });
     }
@@ -54,7 +59,7 @@ export function buildDayTimeline(
       items.push({
         id: `${h.id}_checkout`,
         category: 'hotel-checkout',
-        title: h.hotelName ? `צ'ק אאוט: ${h.hotelName}` : "צ'ק אאוט ממלון",
+        title: mark(h.hotelName ? `צ'ק אאוט: ${h.hotelName}` : "צ'ק אאוט ממלון", h),
         subtitle: h.city || undefined,
       });
     }
@@ -66,7 +71,7 @@ export function buildDayTimeline(
       id: r.id,
       time: r.time || undefined,
       category: 'restaurant',
-      title: r.name,
+      title: mark(r.name, r),
       subtitle: [r.city, r.location].filter(Boolean).join(' · ') || undefined,
     });
   });
@@ -78,7 +83,7 @@ export function buildDayTimeline(
       time: e.time || undefined,
       category: 'activity',
       activityType: e.activityType,
-      title: e.name,
+      title: mark(e.name, e),
       subtitle: [e.city, e.location].filter(Boolean).join(' · ') || undefined,
     });
   });
@@ -90,13 +95,16 @@ export function buildDayTimeline(
 // for flights, check-in day for hotels) — same derivation the Expenses page
 // already does from these two fields, just scoped to one day.
 export function sumTodayCost(dateStr: string, flights: Flight[], hotels: Hotel[]): number {
+  // Shown in ₪: only shekel / bare amounts count (other currencies are not
+  // converted). Cancelled bookings count only their non-refunded part.
+  const shekels = (item: Flight | Hotel) => {
+    const e = bookingExpense(item.price, item.details, item.bookingStatus);
+    const p = e?.parsed;
+    return p?.amount != null && (p.currency == null || p.currency === '₪') ? p.amount : 0;
+  };
   let total = 0;
-  flights.forEach(f => {
-    if (f.departureDate === dateStr && f.price) total += parseFloat(f.price) || 0;
-  });
-  hotels.forEach(h => {
-    if (h.arrivalDate === dateStr && h.price) total += parseFloat(h.price) || 0;
-  });
+  flights.forEach(f => { if (f.departureDate === dateStr) total += shekels(f); });
+  hotels.forEach(h => { if (h.arrivalDate === dateStr) total += shekels(h); });
   return total;
 }
 

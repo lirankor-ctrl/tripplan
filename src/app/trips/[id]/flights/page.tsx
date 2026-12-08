@@ -6,6 +6,7 @@ import { flightsStorage, tripsStorage } from '@/lib/storage';
 import { formatDate, getTripDefaultDate, sortFlightsForDisplay } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
+import { BookingInfo } from '@/components/ui/BookingInfo';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
@@ -28,6 +29,7 @@ function TransportCard({ flight, onEdit, onDelete }: { flight: Flight; onEdit: (
     train: 'bg-cyan-50 text-cyan-600',
     bus: 'bg-amber-50 text-amber-600',
     car: 'bg-emerald-50 text-emerald-600',
+    ferry: 'bg-sky-50 text-sky-600',
     other: 'bg-gray-50 text-gray-500',
   };
 
@@ -41,6 +43,7 @@ function TransportCard({ flight, onEdit, onDelete }: { flight: Flight; onEdit: (
     : t === 'train' ? 'indigo'
     : t === 'bus' ? 'orange'
     : t === 'car' ? 'green'
+    : t === 'ferry' ? 'blue'
     : 'gray';
 
   return (
@@ -54,7 +57,11 @@ function TransportCard({ flight, onEdit, onDelete }: { flight: Flight; onEdit: (
             </div>
             <div>
               <Badge variant={badgeVariant}>{badgeText}</Badge>
-              {flight.airline && <p className="text-sm font-semibold text-gray-800 mt-1">{flight.airline}</p>}
+              {(flight.airline || flight.flightNumber) && (
+                <p className="text-sm font-semibold text-gray-800 mt-1">
+                  {flight.airline}{flight.airline && flight.flightNumber && ' · '}{flight.flightNumber && <span dir="ltr">{flight.flightNumber}</span>}
+                </p>
+              )}
             </div>
           </div>
           <div className="flex gap-1 flex-shrink-0">
@@ -85,13 +92,14 @@ function TransportCard({ flight, onEdit, onDelete }: { flight: Flight; onEdit: (
 
           <div className="flex-1">
             <p className="text-2xl font-bold text-gray-900 tracking-wide">{flight.arrivalAirport || '---'}</p>
-            {flight.departureDate && <p className="text-xs text-transparent mt-0.5">-</p>}
+            {flight.arrivalDate && flight.arrivalDate !== flight.departureDate
+              ? <p className="text-xs text-gray-500 mt-0.5">{formatDate(flight.arrivalDate)}</p>
+              : flight.departureDate && <p className="text-xs text-transparent mt-0.5">-</p>}
+            {flight.arrivalTime && <p className="text-sm font-semibold text-indigo-600 mt-0.5">{flight.arrivalTime}</p>}
           </div>
         </div>
 
-        {flight.price && (
-          <p className="text-sm font-semibold text-green-600 mt-3 text-right">₪{flight.price}</p>
-        )}
+        <BookingInfo item={flight} price={flight.price} />
       </CardBody>
     </Card>
   );

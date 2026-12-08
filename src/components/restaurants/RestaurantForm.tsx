@@ -24,6 +24,7 @@ export function RestaurantForm({ tripId, initialData, tripDefaultDate, onSubmit,
     location: initialData?.location || '',
     notes: initialData?.notes || '',
     imageUrl: initialData?.imageUrl || '',
+    price: initialData?.price || '',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Ref guard so a synchronous double-tap can't both pass the React state check.
@@ -55,6 +56,7 @@ export function RestaurantForm({ tripId, initialData, tripDefaultDate, onSubmit,
         <Input label="שעה" type="time" value={form.time} onChange={e => set('time', e.target.value)} />
       </div>
       <Input label="מיקום / כתובת" placeholder="כתובת או קישור Google Maps" value={form.location || ''} onChange={e => set('location', e.target.value)} />
+      <Input label="מחיר (אופציונלי)" placeholder="למשל: €80" value={form.price || ''} onChange={e => set('price', e.target.value)} />
       <ImageUploader label="תמונה" value={form.imageUrl || ''} onChange={v => set('imageUrl', v)} />
       <Textarea label="הערות" placeholder="מידע נוסף..." value={form.notes || ''} onChange={e => set('notes', e.target.value)} rows={3} />
 

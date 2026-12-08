@@ -6,6 +6,7 @@ import { eventsStorage, flightsStorage, tripsStorage } from '@/lib/storage';
 import { formatDate, getTripDefaultDate, sortByDateTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
+import { BookingInfo } from '@/components/ui/BookingInfo';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
@@ -144,6 +145,7 @@ export default function EventsPage() {
                   )}
                 </div>
                 {evt.notes && <p className="text-sm text-gray-500 bg-gray-50 rounded-lg px-3 py-2 mt-3">{evt.notes}</p>}
+                <BookingInfo item={evt} price={evt.price} />
               </CardBody>
             </Card>
             );

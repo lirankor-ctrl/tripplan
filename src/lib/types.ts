@@ -3,7 +3,47 @@ export type FlightType = 'international' | 'internal';
 // Sub-type of a transport item. The route + DB column are still called "flight"
 // for backwards-compatibility with existing production data; this enum decides
 // which icon and label we render. Existing rows default to 'flight' via SQL.
-export type TransportType = 'flight' | 'train' | 'bus' | 'car' | 'other';
+export type TransportType = 'flight' | 'train' | 'bus' | 'car' | 'ferry' | 'other';
+
+// Booking metadata shared by the bookable modules. Every field is optional:
+// rows created before the Smart Import migration (or by hand) don't have them.
+export type BookingStatus = 'confirmed' | 'pending' | 'cancelled';
+
+export interface PaymentDetails {
+  currency?: string;      // symbol (₪ $ € £ ¥) or ISO code
+  total?: number;
+  deposit?: number;
+  paid?: number;
+  balance?: number;
+  refund?: number;
+  taxes?: number;
+  status?: 'paid' | 'partial' | 'unpaid' | 'refunded';
+}
+
+export interface BookingDetails {
+  payment?: PaymentDetails;
+  // Set on secondary segments of a multi-segment booking whose single price
+  // is stored on the first segment — prevents double counting.
+  priceIncludedWith?: string;
+  terminal?: string;
+  arrivalTerminal?: string;
+  baggage?: string;
+  passengers?: string;
+  seats?: string;
+  guests?: string;
+  roomType?: string;
+  cancellationPolicy?: string;
+  address?: string;
+  extra?: Record<string, string>;
+}
+
+export interface BookingMeta {
+  bookingReference?: string;
+  provider?: string;
+  bookingStatus?: BookingStatus;
+  details?: BookingDetails;
+  importSourceId?: string;
+}
 
 export interface Trip {
   id: string;
@@ -16,7 +56,7 @@ export interface Trip {
   updatedAt: string;
 }
 
-export interface Flight {
+export interface Flight extends BookingMeta {
   id: string;
   tripId: string;
   type: FlightType;
@@ -29,9 +69,13 @@ export interface Flight {
   departureDate: string;
   departureTime: string;
   price?: string;
+  // Local times as printed on the booking; arrival may be on a later date.
+  flightNumber?: string;
+  arrivalDate?: string;
+  arrivalTime?: string;
 }
 
-export interface Hotel {
+export interface Hotel extends BookingMeta {
   id: string;
   tripId: string;
   city: string;
@@ -42,7 +86,7 @@ export interface Hotel {
   price?: string;
 }
 
-export interface Restaurant {
+export interface Restaurant extends BookingMeta {
   id: string;
   tripId: string;
   city: string;
@@ -52,6 +96,7 @@ export interface Restaurant {
   location?: string;
   notes?: string;
   imageUrl?: string;
+  price?: string;
 }
 
 export type ActivityType =
@@ -59,7 +104,7 @@ export type ActivityType =
   | 'trip' | 'guided_tour' | 'shopping' | 'winery' | 'culinary' | 'exhibition'
   | 'sports_event' | 'festival' | 'other';
 
-export interface Event {
+export interface Event extends BookingMeta {
   id: string;
   tripId: string;
   city: string;
@@ -69,6 +114,7 @@ export interface Event {
   location?: string;
   notes?: string;
   imageUrl?: string;
+  price?: string;
   // Optional: rows from before this feature, or from older clients, won't
   // have it. The UI must always treat undefined/null as 'concert' (הופעה).
   activityType?: ActivityType;
@@ -120,6 +166,10 @@ export interface TripDocument {
   fileType?: string;
   fileSize?: number;
   notes?: string;
+  // Set when the row points at an original kept by Smart Import (pasted
+  // text, or a file in the private bucket) instead of a manual upload.
+  importSourceId?: string;
+  storageBucket?: string;
   createdAt: string;
   updatedAt: string;
 }

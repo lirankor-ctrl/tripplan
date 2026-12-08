@@ -7,7 +7,11 @@
 // All public functions are async — the previous synchronous shape couldn't
 // represent network calls. Pages await them and show a small loading state.
 
-import { Trip, Flight, Hotel, Restaurant, Event, PackingItem, Photo, TripNote, TripDocument, TransportType, ActivityType } from './types';
+import type {
+  Trip, Flight, Hotel, Restaurant, Event, PackingItem, Photo, TripNote, TripDocument, TransportType,
+  ActivityType, BookingDetails, BookingMeta, BookingStatus,
+} from './types';
+import { hideExactDuplicates } from './dedupe';
 import { v4 as uuidv4 } from 'uuid';
 import { getSupabaseBrowser } from './supabase/client';
 import { isSupabaseConfigured } from './supabase/config';
@@ -52,35 +56,15 @@ async function getActiveUserId(): Promise<string | null> {
   return data.session?.user?.id ?? null;
 }
 
-// ---------- localStorage helpers (unchanged from the old implementation) ----------
+// ---------- localStorage helpers ----------
 
-function deduplicateItems<T extends { id: string }>(items: T[]): T[] {
-  const seenIds = new Set<string>();
-  const idDeduped = items.filter(item => {
-    if (seenIds.has(item.id)) return false;
-    seenIds.add(item.id);
-    return true;
-  });
-
-  const seenContent = new Set<string>();
-  return idDeduped.filter(item => {
-    const entries = Object.entries(item as Record<string, unknown>).filter(([k]) => k !== 'id');
-    entries.sort(([a], [b]) => a.localeCompare(b));
-    const contentKey = JSON.stringify(entries);
-    if (seenContent.has(contentKey)) return false;
-    seenContent.add(contentKey);
-    return true;
-  });
-}
-
+// Returns the stored list exactly as saved. Reads never rewrite storage —
+// duplicate hiding happens in memory only (see lib/dedupe.ts).
 function lsGetAll<T extends { id: string }>(key: string): T[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(key);
-    const items: T[] = raw ? JSON.parse(raw) : [];
-    const deduped = deduplicateItems(items);
-    if (deduped.length !== items.length) localStorage.setItem(key, JSON.stringify(deduped));
-    return deduped;
+    return raw ? (JSON.parse(raw) as T[]) : [];
   } catch {
     return [];
   }
@@ -106,13 +90,41 @@ const tripFromRow = (r: TripRow): Trip => ({
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
-type FlightRow = {
+// Booking columns added by the 2026_12_08 Smart Import migration. Absent on
+// older databases (undefined) — every mapper treats them as optional.
+type BookingRowMeta = {
+  booking_reference?: string | null; provider?: string | null; booking_status?: string | null;
+  details?: BookingDetails | null; import_source_id?: string | null;
+};
+const BOOKING_META_COLUMNS = ['booking_reference', 'provider', 'booking_status', 'details', 'import_source_id'];
+
+const bookingMetaFromRow = (r: BookingRowMeta): BookingMeta => ({
+  bookingReference: r.booking_reference ?? undefined,
+  provider: r.provider ?? undefined,
+  bookingStatus: (r.booking_status as BookingStatus | null | undefined) ?? undefined,
+  details: r.details ?? undefined,
+  importSourceId: r.import_source_id ?? undefined,
+});
+
+// Only fields present on the input are written, so editing a booking in the
+// existing forms (which don't know these fields) never clears them.
+function bookingMetaToRow(d: Partial<BookingMeta>): Record<string, unknown> {
+  const p: Record<string, unknown> = {};
+  if (d.bookingReference !== undefined) p.booking_reference = d.bookingReference || null;
+  if (d.provider !== undefined) p.provider = d.provider || null;
+  if (d.bookingStatus !== undefined) p.booking_status = d.bookingStatus || null;
+  if (d.details !== undefined) p.details = d.details ?? null;
+  return p;
+}
+
+type FlightRow = BookingRowMeta & {
   id: string; user_id: string; trip_id: string; type: 'international' | 'internal';
   // transport_type column exists once the 2026_05_11 migration has been run.
   // Older clients / pre-migration rows return undefined → treat as 'flight'.
   transport_type?: TransportType | null;
   airline: string | null; departure_airport: string | null; arrival_airport: string | null;
   departure_date: string | null; departure_time: string | null; price: string | null;
+  flight_number?: string | null; arrival_date?: string | null; arrival_time?: string | null;
 };
 const flightFromRow = (r: FlightRow): Flight => ({
   id: r.id, tripId: r.trip_id, type: r.type,
@@ -120,9 +132,13 @@ const flightFromRow = (r: FlightRow): Flight => ({
   airline: r.airline ?? '', departureAirport: r.departure_airport ?? '',
   arrivalAirport: r.arrival_airport ?? '', departureDate: r.departure_date ?? '',
   departureTime: r.departure_time ?? '', price: r.price ?? undefined,
+  flightNumber: r.flight_number ?? undefined,
+  arrivalDate: r.arrival_date ?? undefined,
+  arrivalTime: r.arrival_time ?? undefined,
+  ...bookingMetaFromRow(r),
 });
 
-type HotelRow = {
+type HotelRow = BookingRowMeta & {
   id: string; user_id: string; trip_id: string; city: string | null; hotel_name: string | null;
   arrival_date: string | null; departure_date: string | null; notes: string | null; price: string | null;
 };
@@ -130,17 +146,20 @@ const hotelFromRow = (r: HotelRow): Hotel => ({
   id: r.id, tripId: r.trip_id, city: r.city ?? '', hotelName: r.hotel_name ?? '',
   arrivalDate: r.arrival_date ?? '', departureDate: r.departure_date ?? '',
   notes: r.notes ?? undefined, price: r.price ?? undefined,
+  ...bookingMetaFromRow(r),
 });
 
-type RestaurantRow = {
+type RestaurantRow = BookingRowMeta & {
   id: string; user_id: string; trip_id: string; city: string | null; name: string;
   date: string | null; time: string | null; location: string | null;
-  notes: string | null; image_url: string | null;
+  notes: string | null; image_url: string | null; price?: string | null;
 };
 const restaurantFromRow = (r: RestaurantRow): Restaurant => ({
   id: r.id, tripId: r.trip_id, city: r.city ?? '', name: r.name,
   date: r.date ?? '', time: r.time ?? '',
   location: r.location ?? undefined, notes: r.notes ?? undefined, imageUrl: r.image_url ?? undefined,
+  price: r.price ?? undefined,
+  ...bookingMetaFromRow(r),
 });
 
 // activity_type exists once the 2026_07_30 migration has been run. Older
@@ -152,7 +171,9 @@ const eventFromRow = (r: EventRow): Event => ({
   id: r.id, tripId: r.trip_id, city: r.city ?? '', name: r.name,
   date: r.date ?? '', time: r.time ?? '',
   location: r.location ?? undefined, notes: r.notes ?? undefined, imageUrl: r.image_url ?? undefined,
+  price: r.price ?? undefined,
   activityType: (r.activity_type as ActivityType | null | undefined) ?? undefined,
+  ...bookingMetaFromRow(r),
 });
 
 type PackingRow = {
@@ -184,9 +205,12 @@ type DocumentRow = {
   file_url: string | null; file_path: string | null;
   file_type: string | null; file_size: number | string | null;
   notes: string | null;
+  import_source_id?: string | null; storage_bucket?: string | null;
   created_at: string; updated_at: string;
 };
 const documentFromRow = (r: DocumentRow): TripDocument => ({
+  importSourceId: r.import_source_id ?? undefined,
+  storageBucket: r.storage_bucket ?? undefined,
   id: r.id, tripId: r.trip_id,
   name: r.name,
   // Treat unknown/legacy categories as 'other' so the UI never crashes.
@@ -203,9 +227,9 @@ const documentFromRow = (r: DocumentRow): TripDocument => ({
 
 // ---------- Trips ----------
 
-const tripContentKey = (t: Trip) => [t.name, t.destination, t.startDate, t.endDate].join('|');
-
 export const tripsStorage = {
+  // Trips are never hidden or deleted on read: two trips with the same name
+  // and dates can hold different bookings, and deleting a trip cascades.
   async getAll(): Promise<Trip[]> {
     const userId = await getActiveUserId();
     if (userId) {
@@ -213,13 +237,7 @@ export const tripsStorage = {
       const { data, error } = await supabase
         .from('trips').select('*').order('created_at', { ascending: false });
       if (error) { console.error(error); return []; }
-      const items = (data as TripRow[]).map(tripFromRow);
-      const { kept, duplicates } = splitDuplicates(items, tripContentKey);
-      if (duplicates.length) {
-        void supabase.from('trips').delete().in('id', duplicates.map(d => d.id))
-          .then(({ error: delErr }) => { if (delErr) console.error('trips dedup', delErr); });
-      }
-      return kept;
+      return (data as TripRow[]).map(tripFromRow);
     }
     return lsGetAll<Trip>(KEYS.trips);
   },
@@ -306,10 +324,6 @@ type ChildOps<T extends { id: string; tripId: string }, Insert> = {
   toRowUpdate: (data: Partial<T>) => Record<string, unknown>;
   fromRow: (row: any) => T; // eslint-disable-line @typescript-eslint/no-explicit-any
   lsKey: string;
-  // Content key for dedup: two rows producing the same key are treated as the
-  // same item (e.g. an event with same name+date+time+location). Used to clean
-  // up rows accidentally duplicated by past mobile double-tap bugs.
-  contentKey: (item: T) => string;
   // Columns added by a later migration that may not exist yet on older
   // databases. If insert/update fails because the column is missing
   // (PGRST204), the call is retried with these columns stripped. Lets the
@@ -349,59 +363,22 @@ function stripColumns<T extends Record<string, unknown>>(payload: T, cols: strin
   return out as T;
 }
 
-// Splits items into the canonical row (first occurrence) and any duplicates by
-// id-equality or content-key equality. `O(n)` single pass.
-function splitDuplicates<T extends { id: string }>(
-  items: T[],
-  contentKey: (item: T) => string,
-): { kept: T[]; duplicates: T[] } {
-  const seenIds = new Set<string>();
-  const seenKeys = new Set<string>();
-  const kept: T[] = [];
-  const duplicates: T[] = [];
-  for (const item of items) {
-    if (seenIds.has(item.id)) { duplicates.push(item); continue; }
-    seenIds.add(item.id);
-    const key = contentKey(item);
-    if (seenKeys.has(key)) { duplicates.push(item); continue; }
-    seenKeys.add(key);
-    kept.push(item);
-  }
-  return { kept, duplicates };
-}
-
 function makeChildStorage<T extends { id: string; tripId: string }, Insert extends { tripId: string }>(
   ops: ChildOps<T, Insert>,
 ) {
   return {
+    // Read-only: never deletes or rewrites rows. Exact copies are hidden in
+    // memory only (see lib/dedupe.ts).
     async getByTrip(tripId: string): Promise<T[]> {
       const userId = await getActiveUserId();
       if (userId) {
         const supabase = getSupabaseBrowser()!;
         const { data, error } = await supabase.from(ops.table).select('*').eq('trip_id', tripId);
         if (error) { console.error(error); return []; }
-        const items = (data as unknown[]).map(ops.fromRow);
-        const { kept, duplicates } = splitDuplicates(items, ops.contentKey);
-        // Best-effort cloud cleanup of historical duplicates. Fire-and-forget —
-        // failure just means the next read will dedupe in memory again.
-        if (duplicates.length) {
-          void supabase
-            .from(ops.table)
-            .delete()
-            .in('id', duplicates.map(d => d.id))
-            .then(({ error: delErr }) => { if (delErr) console.error('dedup cleanup', delErr); });
-        }
-        return kept;
+        return hideExactDuplicates((data as unknown[]).map(ops.fromRow), ops.table);
       }
       const local = lsGetAll<T>(ops.lsKey).filter(i => i.tripId === tripId);
-      const { kept, duplicates } = splitDuplicates(local, ops.contentKey);
-      if (duplicates.length) {
-        // Persist the deduped slice back to localStorage.
-        const dupIds = new Set(duplicates.map(d => d.id));
-        const all = lsGetAll<T>(ops.lsKey).filter(i => !dupIds.has(i.id));
-        lsSaveAll(ops.lsKey, all);
-      }
-      return kept;
+      return hideExactDuplicates(local, ops.table);
     },
 
     async create(data: Insert): Promise<T> {
@@ -416,7 +393,7 @@ function makeChildStorage<T extends { id: string; tripId: string }, Insert exten
         if (isMissingColumnError(error) && ops.optionalColumns?.length) {
           console.warn(
             `[${ops.table}] schema cache missing column(s); retrying without ${ops.optionalColumns.join(', ')}. ` +
-            'Run supabase/migrations/2026_05_11_transport_type_and_documents.sql to remove this warning.',
+            'Run the pending files in supabase/migrations/ to remove this warning.',
           );
           const reduced = stripColumns(payload, ops.optionalColumns);
           ({ data: row, error } = await supabase
@@ -475,16 +452,23 @@ function makeChildStorage<T extends { id: string; tripId: string }, Insert exten
 
 // ---------- Flights ----------
 
+// Adds a key to an insert payload only when the app actually has a value, so
+// rows created by the existing forms never mention columns that an older
+// (pre-migration) database doesn't have.
+function withOptional(base: Record<string, unknown>, extra: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null && v !== '') out[k] = v;
+  return out;
+}
+
 export const flightsStorage = makeChildStorage<Flight, Omit<Flight, 'id'>>({
   table: 'flights',
   lsKey: KEYS.flights,
   fromRow: flightFromRow,
-  contentKey: (f) => [f.tripId, f.type, f.transportType ?? 'flight', f.airline, f.departureAirport, f.arrivalAirport, f.departureDate, f.departureTime].join('|'),
-  // transport_type is added by the 2026_05_11 migration. Strip it from the
-  // payload and retry if the column doesn't exist yet — the row will be
-  // saved without it, and once the migration runs the table default kicks in.
-  optionalColumns: ['transport_type'],
-  toRowInsert: (d, userId) => ({
+  // transport_type: 2026_05_11 migration; the rest: 2026_12_08 (Smart Import).
+  // Stripped and retried if the column doesn't exist yet.
+  optionalColumns: ['transport_type', 'flight_number', 'arrival_date', 'arrival_time', ...BOOKING_META_COLUMNS],
+  toRowInsert: (d, userId) => withOptional({
     user_id: userId, trip_id: d.tripId, type: d.type,
     transport_type: d.transportType ?? 'flight',
     airline: d.airline || null,
@@ -493,6 +477,9 @@ export const flightsStorage = makeChildStorage<Flight, Omit<Flight, 'id'>>({
     departure_date: d.departureDate || null,
     departure_time: d.departureTime || null,
     price: d.price || null,
+  }, {
+    flight_number: d.flightNumber, arrival_date: d.arrivalDate, arrival_time: d.arrivalTime,
+    ...bookingMetaToRow(d),
   }),
   toRowUpdate: (d) => {
     const p: Record<string, unknown> = {};
@@ -504,7 +491,10 @@ export const flightsStorage = makeChildStorage<Flight, Omit<Flight, 'id'>>({
     if (d.departureDate !== undefined) p.departure_date = d.departureDate || null;
     if (d.departureTime !== undefined) p.departure_time = d.departureTime || null;
     if (d.price !== undefined) p.price = d.price || null;
-    return p;
+    if (d.flightNumber !== undefined) p.flight_number = d.flightNumber || null;
+    if (d.arrivalDate !== undefined) p.arrival_date = d.arrivalDate || null;
+    if (d.arrivalTime !== undefined) p.arrival_time = d.arrivalTime || null;
+    return { ...p, ...bookingMetaToRow(d) };
   },
 });
 
@@ -514,8 +504,8 @@ export const hotelsStorage = makeChildStorage<Hotel, Omit<Hotel, 'id'>>({
   table: 'hotels',
   lsKey: KEYS.hotels,
   fromRow: hotelFromRow,
-  contentKey: (h) => [h.tripId, h.hotelName, h.city, h.arrivalDate, h.departureDate].join('|'),
-  toRowInsert: (d, userId) => ({
+  optionalColumns: BOOKING_META_COLUMNS,
+  toRowInsert: (d, userId) => withOptional({
     user_id: userId, trip_id: d.tripId,
     city: d.city || null,
     hotel_name: d.hotelName || null,
@@ -523,7 +513,7 @@ export const hotelsStorage = makeChildStorage<Hotel, Omit<Hotel, 'id'>>({
     departure_date: d.departureDate || null,
     notes: d.notes || null,
     price: d.price || null,
-  }),
+  }, bookingMetaToRow(d)),
   toRowUpdate: (d) => {
     const p: Record<string, unknown> = {};
     if (d.city !== undefined) p.city = d.city || null;
@@ -532,7 +522,7 @@ export const hotelsStorage = makeChildStorage<Hotel, Omit<Hotel, 'id'>>({
     if (d.departureDate !== undefined) p.departure_date = d.departureDate || null;
     if (d.notes !== undefined) p.notes = d.notes || null;
     if (d.price !== undefined) p.price = d.price || null;
-    return p;
+    return { ...p, ...bookingMetaToRow(d) };
   },
 });
 
@@ -542,13 +532,14 @@ export const restaurantsStorage = makeChildStorage<Restaurant, Omit<Restaurant, 
   table: 'restaurants',
   lsKey: KEYS.restaurants,
   fromRow: restaurantFromRow,
-  contentKey: (r) => [r.tripId, r.name, r.date, r.time, r.location || ''].join('|'),
-  toRowInsert: (d, userId) => ({
+  // price was added by the 2026_12_08 migration (restaurants had none).
+  optionalColumns: ['price', ...BOOKING_META_COLUMNS],
+  toRowInsert: (d, userId) => withOptional({
     user_id: userId, trip_id: d.tripId,
     city: d.city || null, name: d.name,
     date: d.date || null, time: d.time || null,
     location: d.location || null, notes: d.notes || null, image_url: d.imageUrl || null,
-  }),
+  }, { price: d.price, ...bookingMetaToRow(d) }),
   toRowUpdate: (d) => {
     const p: Record<string, unknown> = {};
     if (d.city !== undefined) p.city = d.city || null;
@@ -558,7 +549,8 @@ export const restaurantsStorage = makeChildStorage<Restaurant, Omit<Restaurant, 
     if (d.location !== undefined) p.location = d.location || null;
     if (d.notes !== undefined) p.notes = d.notes || null;
     if (d.imageUrl !== undefined) p.image_url = d.imageUrl || null;
-    return p;
+    if (d.price !== undefined) p.price = d.price || null;
+    return { ...p, ...bookingMetaToRow(d) };
   },
 });
 
@@ -568,18 +560,16 @@ export const eventsStorage = makeChildStorage<Event, Omit<Event, 'id'>>({
   table: 'events',
   lsKey: KEYS.events,
   fromRow: eventFromRow,
-  contentKey: (e) => [e.tripId, e.name, e.date, e.time, e.location || ''].join('|'),
-  // activity_type is added by the 2026_07_30 migration. Strip it from the
-  // payload and retry if the column doesn't exist yet — the row is saved
-  // without it, and the UI still falls back to 'concert' for display.
-  optionalColumns: ['activity_type'],
-  toRowInsert: (d, userId) => ({
+  // activity_type: 2026_07_30 migration; price + booking columns: 2026_12_08.
+  // Stripped and retried if missing — the UI still falls back to 'concert'.
+  optionalColumns: ['activity_type', 'price', ...BOOKING_META_COLUMNS],
+  toRowInsert: (d, userId) => withOptional({
     user_id: userId, trip_id: d.tripId,
     city: d.city || null, name: d.name,
     date: d.date || null, time: d.time || null,
     location: d.location || null, notes: d.notes || null, image_url: d.imageUrl || null,
     activity_type: d.activityType || null,
-  }),
+  }, { price: d.price, ...bookingMetaToRow(d) }),
   toRowUpdate: (d) => {
     const p: Record<string, unknown> = {};
     if (d.city !== undefined) p.city = d.city || null;
@@ -590,7 +580,8 @@ export const eventsStorage = makeChildStorage<Event, Omit<Event, 'id'>>({
     if (d.notes !== undefined) p.notes = d.notes || null;
     if (d.imageUrl !== undefined) p.image_url = d.imageUrl || null;
     if (d.activityType !== undefined) p.activity_type = d.activityType || null;
-    return p;
+    if (d.price !== undefined) p.price = d.price || null;
+    return { ...p, ...bookingMetaToRow(d) };
   },
 });
 
@@ -600,7 +591,6 @@ export const packingStorage = makeChildStorage<PackingItem, Omit<PackingItem, 'i
   table: 'packing_items',
   lsKey: KEYS.packingItems,
   fromRow: packingFromRow,
-  contentKey: (p) => [p.tripId, p.name, p.category || ''].join('|'),
   toRowInsert: (d, userId) => ({
     user_id: userId, trip_id: d.tripId,
     name: d.name, category: d.category || null, is_done: d.isDone,
@@ -616,7 +606,6 @@ export const packingStorage = makeChildStorage<PackingItem, Omit<PackingItem, 'i
 
 // ---------- Photos ----------
 
-const photoContentKey = (p: Photo) => `${p.tripId}|${p.imageUrl}`;
 
 export const photosStorage = {
   async getByTrip(tripId: string): Promise<Photo[]> {
@@ -626,21 +615,9 @@ export const photosStorage = {
       const { data, error } = await supabase
         .from('photos').select('*').eq('trip_id', tripId).order('created_at', { ascending: true });
       if (error) { console.error(error); return []; }
-      const items = (data as PhotoRow[]).map(photoFromRow);
-      const { kept, duplicates } = splitDuplicates(items, photoContentKey);
-      if (duplicates.length) {
-        void supabase.from('photos').delete().in('id', duplicates.map(d => d.id))
-          .then(({ error: delErr }) => { if (delErr) console.error('photos dedup', delErr); });
-      }
-      return kept;
+      return hideExactDuplicates((data as PhotoRow[]).map(photoFromRow), 'photos');
     }
-    const local = lsGetAll<Photo>(KEYS.photos).filter(p => p.tripId === tripId);
-    const { kept, duplicates } = splitDuplicates(local, photoContentKey);
-    if (duplicates.length) {
-      const dupIds = new Set(duplicates.map(d => d.id));
-      lsSaveAll(KEYS.photos, lsGetAll<Photo>(KEYS.photos).filter(i => !dupIds.has(i.id)));
-    }
-    return kept;
+    return hideExactDuplicates(lsGetAll<Photo>(KEYS.photos).filter(p => p.tripId === tripId), 'photos');
   },
   async create(data: Omit<Photo, 'id' | 'createdAt'>): Promise<Photo> {
     const userId = await getActiveUserId();
@@ -749,7 +726,6 @@ export const documentsStorage = makeChildStorage<TripDocument, Omit<TripDocument
   table: 'trip_documents',
   lsKey: KEYS.documents,
   fromRow: documentFromRow,
-  contentKey: (d) => [d.tripId, d.name, d.category, d.filePath ?? '', d.fileUrl ?? ''].join('|'),
   toRowInsert: (d, userId) => ({
     user_id: userId, trip_id: d.tripId,
     name: d.name,
