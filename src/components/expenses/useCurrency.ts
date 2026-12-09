@@ -30,20 +30,32 @@ export function useDisplayCurrency(): [string, (code: string) => void] {
 }
 
 // Exchange rates: cached for 24h, one shared request, manual refresh.
+// Every caller (including React's double-run effects in development) shares
+// the service's single in-flight request, so whichever effect survives gets
+// the result.
 export function useExchangeRates() {
   const [state, setState] = useState<RatesResult & { loading: boolean }>({ table: null, stale: false, loading: true });
+  const [canRefresh, setCanRefresh] = useState(false);
+
+  // Re-enable the refresh button when its throttle window ends.
+  const settle = useCallback((r: RatesResult) => {
+    setState({ ...r, loading: false });
+    const wait = rateService().refreshAvailableIn();
+    setCanRefresh(wait === 0);
+    if (wait > 0) setTimeout(() => setCanRefresh(rateService().canRefresh()), wait + 50);
+  }, []);
 
   useEffect(() => {
     let alive = true;
-    rateService().getRates().then(r => { if (alive) setState({ ...r, loading: false }); });
+    rateService().getRates().then(r => { if (alive) settle(r); });
     return () => { alive = false; };
-  }, []);
+  }, [settle]);
 
   const refresh = useCallback(async () => {
+    setCanRefresh(false);
     setState(s => ({ ...s, loading: true }));
-    const r = await rateService().refresh();
-    setState({ ...r, loading: false });
-  }, []);
+    settle(await rateService().refresh());
+  }, [settle]);
 
-  return { ...state, refresh, canRefresh: () => rateService().canRefresh() };
+  return { ...state, refresh, canRefresh };
 }

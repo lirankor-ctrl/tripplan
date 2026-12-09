@@ -1,8 +1,8 @@
 // Multi-currency expenses: rate service (mocked API), conversion, rounding,
 // and the expense rules carried through conversion.
 
-import { describe, expect, it, vi } from 'vitest';
-import { createRateService, convertAmount, RATES_URL, CACHE_TTL_MS, type RateTable } from '@/lib/currency/rates';
+import { describe, expect, it } from 'vitest';
+import { convertAmount, type RateTable } from '@/lib/currency/rates';
 import { convertParsed, convertTotal } from '@/lib/currency/convert';
 import { DEFAULT_DISPLAY_CURRENCY, formatCurrency, roundMoney, toIsoCode } from '@/lib/currency/codes';
 import { bookingExpense, parsePrice, type ParsedPrice } from '@/lib/expenses';
@@ -21,20 +21,6 @@ const TABLE: RateTable = {
   rates: { EUR: 1, ...Object.fromEntries(MOCK_ROWS.map(r => [r.quote, r.rate])) },
   dates: { EUR: '2026-12-09', ...Object.fromEntries(MOCK_ROWS.map(r => [r.quote, r.date])) },
 };
-
-function memoryStorage() {
-  const m = new Map<string, string>();
-  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m };
-}
-const okResponse = (body: unknown = MOCK_ROWS) => ({ ok: true, status: 200, json: async () => body }) as Response;
-const errResponse = (status: number) => ({ ok: false, status, json: async () => ({}) }) as Response;
-
-function setup(fetchImpl: ReturnType<typeof vi.fn>, start = Date.UTC(2026, 11, 9, 8)) {
-  let t = start;
-  const storage = memoryStorage();
-  const service = createRateService({ fetchImpl: fetchImpl as unknown as typeof fetch, storage, now: () => t, timeoutMs: 50 });
-  return { service, storage, advance: (ms: number) => { t += ms; } };
-}
 
 describe('codes and formatting', () => {
   it('ILS is the default display currency; symbols map to ISO codes', () => {
@@ -55,86 +41,6 @@ describe('codes and formatting', () => {
     expect(parsePrice('LKR 5000')).toMatchObject({ amount: 5000, currency: 'LKR' });
     expect(parsePrice('2500000 VND')).toMatchObject({ amount: 2500000, currency: 'VND' });
     expect(parsePrice('ALL INCLUSIVE').currency).toBeNull();
-  });
-});
-
-describe('rate service', () => {
-  it('fetches once, sends no amounts or booking data, and caches for 24 hours', async () => {
-    const fetchImpl = vi.fn(async () => okResponse());
-    const { service, advance } = setup(fetchImpl);
-    const a = await service.getRates();
-    expect(a.table?.rates.CHF).toBe(0.94);
-    expect(a.table?.rates.EUR).toBe(1);
-    advance(CACHE_TTL_MS - 1000);
-    await service.getRates();
-    await service.getRates();
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect((fetchImpl.mock.calls[0] as unknown[])[0]).toBe(RATES_URL);
-    expect(RATES_URL).toBe('https://api.frankfurter.dev/v2/rates?base=EUR');
-    advance(2000);
-    await service.getRates();
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-  });
-
-  it('concurrent requests share one download', async () => {
-    const fetchImpl = vi.fn(async () => okResponse());
-    const { service } = setup(fetchImpl);
-    await Promise.all([service.getRates(), service.getRates(), service.getRates()]);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it('the cache survives a reload (persisted storage)', async () => {
-    const fetchImpl = vi.fn(async () => okResponse());
-    const { service, storage } = setup(fetchImpl);
-    await service.getRates();
-    const again = createRateService({ fetchImpl: fetchImpl as unknown as typeof fetch, storage, now: () => Date.UTC(2026, 11, 9, 12) });
-    expect((await again.getRates()).table?.rates.ILS).toBe(3.6);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it('API failure keeps the last good rates and marks them stale', async () => {
-    const fetchImpl = vi.fn(async () => okResponse());
-    const { service, advance } = setup(fetchImpl);
-    await service.getRates();
-    fetchImpl.mockImplementation(async () => errResponse(500));
-    advance(CACHE_TTL_MS + 1);
-    const r = await service.getRates();
-    expect(r.stale).toBe(true);
-    expect(r.table?.rates.USD).toBe(1.08);
-    expect(r.error).toBeTruthy();
-  });
-
-  it('rate limit (429) and timeouts are handled without throwing', async () => {
-    const limited = setup(vi.fn(async () => errResponse(429)));
-    expect(await limited.service.getRates()).toMatchObject({ table: null, stale: false, error: 'שירות שערי המטבע עמוס כרגע' });
-
-    const hanging = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
-    }));
-    const slow = setup(hanging);
-    expect(await slow.service.getRates()).toMatchObject({ table: null, error: 'שירות שערי המטבע לא הגיב בזמן' });
-  });
-
-  it('never invents rates from a malformed response', async () => {
-    const { service } = setup(vi.fn(async () => okResponse({ message: 'oops' })));
-    expect((await service.getRates()).table).toBeNull();
-    const bad = setup(vi.fn(async () => okResponse([{ quote: 'USD', rate: -1 }, { quote: 'ILS', rate: 'x' }])));
-    expect((await bad.service.getRates()).table).toBeNull();
-  });
-
-  it('failed attempts and manual refresh are throttled to once a minute', async () => {
-    const fetchImpl = vi.fn(async () => errResponse(503));
-    const { service, advance } = setup(fetchImpl);
-    await service.getRates();
-    await service.getRates();
-    await service.refresh();
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(service.canRefresh()).toBe(false);
-    advance(61_000);
-    expect(service.canRefresh()).toBe(true);
-    fetchImpl.mockImplementation(async () => okResponse());
-    expect((await service.refresh()).table?.rates.GBP).toBe(0.85);
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
 

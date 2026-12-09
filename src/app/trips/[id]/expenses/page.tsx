@@ -114,7 +114,7 @@ function paymentNote(e: ExpenseAmount, currency: string): string | null {
 }
 
 // Converted amount first, the original (as booked) underneath.
-function ItemAmount({ parsed, display, table }: { parsed: ParsedPrice; display: string; table: Parameters<typeof convertParsed>[2] }) {
+function ItemAmount({ parsed, display, table, loading }: { parsed: ParsedPrice; display: string; table: Parameters<typeof convertParsed>[2]; loading: boolean }) {
   const c = convertParsed(parsed, display, table);
   if (!c) return null;
   const original = c.code ? formatCurrency(c.amount, c.code) : formatMoney(c.amount, parsed.currency ?? '');
@@ -123,17 +123,19 @@ function ItemAmount({ parsed, display, table }: { parsed: ParsedPrice; display: 
     <div className="leading-tight">
       {c.converted != null
         ? <div>≈ {formatCurrency(c.converted, display)}</div>
-        : <div className="text-xs text-amber-600" title="אין שער המרה">לא הומר</div>}
+        : <div className="text-xs font-normal text-gray-400" title="אין שער המרה">{loading ? 'ממיר…' : table ? 'אין שער' : 'לא הומר'}</div>}
       <div className="text-[11px] font-normal text-gray-400">{original}</div>
     </div>
   );
 }
 
-function CategoryTotal({ totals, display }: { totals: ReturnType<typeof convertTotal>; display: string }) {
+// Converted subtotal only when rates exist; otherwise the original amounts.
+function CategoryTotal({ totals, display, ratesReady }: { totals: ReturnType<typeof convertTotal>; display: string; ratesReady: boolean }) {
   const converted = totals.originals.some(o => o.code !== display);
+  const showConverted = totals.complete || ratesReady;
   return (
     <div className="text-left leading-tight" dir="ltr">
-      <div className="text-sm">{converted ? '≈ ' : ''}{formatCurrency(totals.total, display)}{!totals.complete && ' *'}</div>
+      {showConverted && <div className="text-sm">{converted ? '≈ ' : ''}{formatCurrency(totals.total, display)}{!totals.complete && ' *'}</div>}
       {converted && (
         <div className="text-[11px] font-normal text-gray-400">
           {totals.originals.map(o => formatCurrency(o.total, o.code)).join(' + ')}
@@ -253,7 +255,7 @@ export default function ExpensesPage() {
             ratesStale={rates.stale}
             ratesError={rates.error}
             onRefresh={rates.refresh}
-            canRefresh={rates.canRefresh()}
+            canRefresh={rates.canRefresh}
             points={pointsTotals}
             unparseableCount={unparseable.length}
           />
@@ -279,7 +281,7 @@ export default function ExpensesPage() {
                         {totals.originals.length === 0 ? (
                           <span className="text-gray-400 text-sm">—</span>
                         ) : (
-                          <CategoryTotal totals={totals} display={display} />
+                          <CategoryTotal totals={totals} display={display} ratesReady={!!rates.table} />
                         )}
                       </div>
                     </div>
@@ -310,7 +312,7 @@ export default function ExpensesPage() {
                               <div className="text-left font-semibold text-gray-700 flex-shrink-0" dir="ltr">
                                 {item.parsed.amount == null
                                   ? <span className={item.expense.excluded ? 'text-gray-400 text-xs line-through' : 'text-amber-600 text-xs'}>{item.parsed.raw}</span>
-                                  : <ItemAmount parsed={item.parsed} display={display} table={rates.table} />}
+                                  : <ItemAmount parsed={item.parsed} display={display} table={rates.table} loading={rates.loading} />}
                               </div>
                             </div>
                           );

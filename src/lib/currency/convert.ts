@@ -21,6 +21,8 @@ export function convertParsed(p: ParsedPrice, display: string, table: RateTable 
 export interface ConvertedTotal {
   total: number;                                  // sum of the convertible lines
   complete: boolean;                              // false when something could not be converted
+  convertedCount: number;                         // lines included in the total
+  count: number;                                  // lines with an amount
   missing: string[];                              // currencies without a rate
   originals: Array<{ code: string; total: number }>;
   rateDates: string[];                            // effective dates of the rates used
@@ -29,16 +31,20 @@ export interface ConvertedTotal {
 // Line values are rounded first, so the displayed lines add up to the total.
 export function convertTotal(parsed: ParsedPrice[], display: string, table: RateTable | null): ConvertedTotal {
   let total = 0;
+  let convertedCount = 0;
+  let count = 0;
   const missing = new Set<string>();
   const originals = new Map<string, number>();
   const dates = new Set<string>();
   for (const p of parsed) {
     const c = convertParsed(p, display, table);
     if (!c) continue;
+    count++;
     const label = c.code ?? p.currency ?? '?';
     originals.set(label, (originals.get(label) ?? 0) + c.amount);
     if (c.converted == null) { missing.add(label); continue; }
     total += c.converted;
+    convertedCount++;
     if (c.code && c.code !== display) {
       for (const d of [table?.dates[c.code], table?.dates[display]]) if (d) dates.add(d);
     }
@@ -46,6 +52,8 @@ export function convertTotal(parsed: ParsedPrice[], display: string, table: Rate
   return {
     total: roundMoney(total, display),
     complete: missing.size === 0,
+    convertedCount,
+    count,
     missing: [...missing].sort(),
     originals: [...originals].map(([code, t]) => ({ code, total: roundMoney(t, code.length === 3 ? code : 'USD') }))
       .sort((a, b) => b.total - a.total),

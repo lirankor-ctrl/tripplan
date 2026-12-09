@@ -1,31 +1,25 @@
-// Exchange rates from Frankfurter (https://frankfurter.dev): free, no key,
-// a blend of central-bank reference rates. One request fetches every rate
-// against EUR; cross rates are derived locally. The request carries no
-// amounts and no booking data — only the base currency.
-//
-// Rates are cached (localStorage) for 24 hours and shared by every trip.
-// When the API fails, the last good rates are kept and marked stale; rates
-// are never invented.
+// Client-side exchange rates. Source order:
+//   1. our own route /api/exchange-rates (same origin; server caches Frankfurter)
+//   2. Frankfurter directly (fallback, e.g. when running without the server)
+// Rates are cached in localStorage for 24 hours and shared by every trip.
+// Temporary failures are retried a few times; when everything fails the last
+// good rates are kept (marked stale). Rates are never invented.
 
-export const RATES_URL = 'https://api.frankfurter.dev/v2/rates?base=EUR';
-export const RATES_SOURCE = 'Frankfurter';
-const CACHE_KEY = 'tripplan.fx.v1';
+import {
+  FRANKFURTER_URL, RATES_SOURCE, fetchJson, parseFrankfurter, validateTable, RatesError, type RateTable,
+} from './frankfurter';
+
+export { RATES_SOURCE, FRANKFURTER_URL, type RateTable };
+export const API_ROUTE = '/api/exchange-rates';
+const CACHE_KEY = 'tripplan.fx.v2';
 export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-export const REFRESH_THROTTLE_MS = 60 * 1000;
-const TIMEOUT_MS = 8000;
-
-export interface RateTable {
-  base: 'EUR';
-  rates: Record<string, number>;   // 1 EUR = rates[code] code; EUR itself = 1
-  dates: Record<string, string>;   // effective date per code
-  fetchedAt: number;               // ms epoch
-  source: string;
-}
+export const REFRESH_THROTTLE_MS = 60 * 1000;      // after a successful fetch
+export const FAILURE_COOLDOWN_MS = 15 * 1000;      // after a failed one
 
 export interface RatesResult {
   table: RateTable | null;
-  stale: boolean;                  // the API failed; table is the last good copy
-  error?: string;                  // Hebrew, for display
+  stale: boolean;                  // the latest attempt failed; table is the last good copy
+  error?: string;                  // Hebrew, actionable
 }
 
 interface KeyValueStore {
@@ -38,32 +32,18 @@ export interface RateServiceOptions {
   storage?: KeyValueStore | null;
   now?: () => number;
   timeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  sources?: Array<'route' | 'direct'>;
 }
 
-interface CacheRecord { table: RateTable | null; lastAttempt: number }
+interface State { table: RateTable | null; lastSuccess: number; lastFailure: number; error?: string }
 
-function parseRates(body: unknown, now: number): RateTable {
-  if (!Array.isArray(body)) throw new Error('bad response');
-  const rates: Record<string, number> = { EUR: 1 };
-  const dates: Record<string, string> = {};
-  let latest = '';
-  for (const row of body as Array<Record<string, unknown>>) {
-    const code = row.quote, rate = row.rate, date = row.date;
-    if (typeof code !== 'string' || !/^[A-Z0-9]{3,5}$/.test(code)) continue;
-    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) continue;
-    rates[code] = rate;
-    if (typeof date === 'string') { dates[code] = date; if (date > latest) latest = date; }
-  }
-  if (Object.keys(rates).length < 10) throw new Error('too few rates');
-  dates.EUR = latest;
-  return { base: 'EUR', rates, dates, fetchedAt: now, source: RATES_SOURCE };
-}
-
-function failureMessage(e: unknown): string {
-  const status = (e as { status?: number })?.status;
-  if (status === 429) return 'שירות שערי המטבע עמוס כרגע';
-  if ((e as Error)?.name === 'AbortError') return 'שירות שערי המטבע לא הגיב בזמן';
-  return 'לא ניתן לטעון שערי מטבע כרגע';
+function message(e: unknown): string {
+  const status = e instanceof RatesError ? e.status : undefined;
+  if (status === 429) return 'שירות שערי המטבע עמוס כרגע. נסו לרענן בעוד דקה.';
+  if (e instanceof RatesError && e.message === 'timeout') return 'שירות שערי המטבע לא הגיב בזמן. בדקו את החיבור ונסו לרענן.';
+  if (e instanceof RatesError && e.message === 'network error') return 'אין חיבור לשירות שערי המטבע. בדקו את החיבור לאינטרנט ונסו לרענן.';
+  return 'לא ניתן לטעון שערי מטבע כרגע. נסו לרענן בעוד מספר דקות.';
 }
 
 export function createRateService(opts: RateServiceOptions = {}) {
@@ -71,66 +51,88 @@ export function createRateService(opts: RateServiceOptions = {}) {
   const storage = opts.storage === undefined
     ? (typeof window !== 'undefined' ? window.localStorage : null)
     : opts.storage;
-  let memory: CacheRecord = { table: null, lastAttempt: 0 };
+  const sources = opts.sources ?? (typeof window !== 'undefined' ? ['route', 'direct'] : ['direct']);
+  let state: State | null = null;
   let inFlight: Promise<RatesResult> | null = null;
 
-  const read = (): CacheRecord => {
-    if (memory.table || !storage) return memory;
+  const read = (): State => {
+    if (state) return state;
+    state = { table: null, lastSuccess: 0, lastFailure: 0 };
     try {
-      const raw = storage.getItem(CACHE_KEY);
-      if (raw) memory = JSON.parse(raw) as CacheRecord;
+      const raw = storage?.getItem(CACHE_KEY);
+      const table = raw ? validateTable(JSON.parse(raw)) : null;
+      if (table) state = { table, lastSuccess: table.fetchedAt, lastFailure: 0 };
     } catch { /* corrupt cache: ignore */ }
-    return memory;
+    return state;
   };
-  const write = (rec: CacheRecord) => {
-    memory = rec;
-    try { storage?.setItem(CACHE_KEY, JSON.stringify(rec)); } catch { /* storage full/blocked */ }
+  const save = (table: RateTable) => {
+    state = { table, lastSuccess: now(), lastFailure: 0 };
+    try { storage?.setItem(CACHE_KEY, JSON.stringify(table)); } catch { /* storage full/blocked */ }
   };
 
-  async function download(): Promise<RatesResult> {
-    const prev = read();
-    write({ ...prev, lastAttempt: now() });
-    const doFetch = opts.fetchImpl ?? fetch;
-    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = setTimeout(() => ctrl?.abort(), opts.timeoutMs ?? TIMEOUT_MS);
-    try {
-      const res = await doFetch(RATES_URL, { signal: ctrl?.signal, headers: { Accept: 'application/json' } });
-      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-      const table = parseRates(await res.json(), now());
-      write({ table, lastAttempt: now() });
-      return { table, stale: false };
-    } catch (e) {
-      const table = read().table;
-      return { table, stale: !!table, error: failureMessage(e) };
-    } finally {
-      clearTimeout(timer);
+  async function fromSource(source: 'route' | 'direct', force: boolean): Promise<RateTable> {
+    const common = { fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs ?? 10000, sleep: opts.sleep };
+    if (source === 'route') {
+      const body = await fetchJson(`${API_ROUTE}${force ? '?refresh=1' : ''}`, { ...common, retries: 1, init: { cache: 'no-store', credentials: 'same-origin' } }) as { table?: unknown };
+      const table = validateTable(body?.table);
+      if (!table) throw new RatesError('route returned no rates', undefined, false);
+      return table;
     }
+    return parseFrankfurter(await fetchJson(FRANKFURTER_URL, { ...common, retries: 2 }), now());
+  }
+
+  function download(force: boolean): Promise<RatesResult> {
+    inFlight ??= (async (): Promise<RatesResult> => {
+      let lastError: unknown;
+      for (const source of sources) {
+        try {
+          const table = await fromSource(source, force);
+          save({ ...table, fetchedAt: table.fetchedAt || now() });
+          return { table: read().table, stale: false };
+        } catch (e) {
+          lastError = e;
+        }
+      }
+      const s = read();
+      state = { ...s, lastFailure: now(), error: message(lastError) };
+      return { table: s.table, stale: !!s.table, error: state.error };
+    })().finally(() => { inFlight = null; });
+    return inFlight;
   }
 
   return {
-    // Cached rates when fresh; otherwise one shared download.
-    async getRates(): Promise<RatesResult> {
-      const cached = read();
-      if (cached.table && now() - cached.table.fetchedAt < CACHE_TTL_MS) return { table: cached.table, stale: false };
-      // A failed attempt is not retried on every render: wait out the throttle.
-      if (cached.lastAttempt && now() - cached.lastAttempt < REFRESH_THROTTLE_MS) {
-        return { table: cached.table, stale: !!cached.table, error: cached.table ? undefined : 'לא ניתן לטעון שערי מטבע כרגע' };
+    // Fresh cached rates, the download already running, or a new one.
+    getRates(): Promise<RatesResult> {
+      if (inFlight) return inFlight;
+      const s = read();
+      if (s.table && now() - s.table.fetchedAt < CACHE_TTL_MS) return Promise.resolve({ table: s.table, stale: false });
+      // Right after a failure, don't hammer the API on every render.
+      if (s.lastFailure && now() - s.lastFailure < FAILURE_COOLDOWN_MS) {
+        return Promise.resolve({ table: s.table, stale: !!s.table, error: s.error });
       }
-      inFlight ??= download().finally(() => { inFlight = null; });
-      return inFlight;
+      return download(false);
     },
-    // Manual refresh, at most once a minute.
-    async refresh(): Promise<RatesResult> {
-      const cached = read();
-      if (cached.lastAttempt && now() - cached.lastAttempt < REFRESH_THROTTLE_MS) {
-        return { table: cached.table, stale: false };
+    // Manual refresh: once a minute after success, sooner after a failure.
+    refresh(): Promise<RatesResult> {
+      if (inFlight) return inFlight;
+      if (!this.canRefresh()) {
+        const s = read();
+        return Promise.resolve({ table: s.table, stale: false });
       }
-      inFlight ??= download().finally(() => { inFlight = null; });
-      return inFlight;
+      return download(true);
     },
     canRefresh(): boolean {
-      const cached = read();
-      return !cached.lastAttempt || now() - cached.lastAttempt >= REFRESH_THROTTLE_MS;
+      if (inFlight) return false;
+      const s = read();
+      if (s.lastFailure > s.lastSuccess) return now() - s.lastFailure >= FAILURE_COOLDOWN_MS / 3;
+      return !s.lastSuccess || now() - s.lastSuccess >= REFRESH_THROTTLE_MS;
+    },
+    // When the refresh button becomes available again (ms from now; 0 = now).
+    refreshAvailableIn(): number {
+      if (this.canRefresh()) return 0;
+      const s = read();
+      const until = s.lastFailure > s.lastSuccess ? s.lastFailure + FAILURE_COOLDOWN_MS / 3 : s.lastSuccess + REFRESH_THROTTLE_MS;
+      return Math.max(0, until - now());
     },
     cached(): RateTable | null {
       return read().table;
