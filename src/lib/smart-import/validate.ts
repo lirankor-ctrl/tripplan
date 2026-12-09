@@ -19,6 +19,7 @@ const MESSAGES: Record<IssueCode, (label: string) => string> = {
   possible_duplicate: () => 'ייתכן שההזמנה כבר קיימת',
   update: () => 'ההזמנה כבר קיימת עם פרטים שונים — יש לאשר עדכון',
   cancellation: () => 'זוהתה הודעת ביטול — שום דבר לא ישתנה ללא אישורך',
+  modification: () => 'זהו עדכון להזמנה קיימת — שום דבר לא ישתנה ללא אישורך',
 };
 
 export function issueMessage(code: IssueCode, label = ''): string {

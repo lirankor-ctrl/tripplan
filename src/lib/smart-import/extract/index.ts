@@ -10,9 +10,9 @@
 import type { BookingCategory, Candidate, ExtractionResult } from '../types';
 import { detectNumericOrder, findDates } from '../dates';
 import { detectProviders } from '../reference';
-import { isMostlyHebrew, normalizeText, splitSegments, toLines } from '../text';
+import { isEmailHeaderLine, isMostlyHebrew, normalizeText, splitSegments, toLines } from '../text';
 import { cleanEmailText, type CleanedText } from '../noise';
-import type { SegmentContext } from './common';
+import { MODIFICATION_CUE, type SegmentContext } from './common';
 import { extractFlights } from './flight';
 import { extractHotel, hasHotelSignals } from './hotel';
 import { extractCar, hasCarSignals } from './car';
@@ -25,6 +25,7 @@ const NOT_CANCEL = /free cancell?ation|cancell?ation policy|cancel (?:for free|u
 const STRICT_CHECKIN = /check[- ]?in|צ['׳]?ק[- ]?אין/i;
 const TRANSFER_ONLY = /transfer|shuttle|chauffeur|private driver|הסעה/i;
 const RENTAL_WORD = /rental|hire|rent a car|השכרת|השכרה/i;
+const BOOKING_WORD = /\b(?:confirm(?:ed|ation)|reservation|booking|booked|reference|ticket)\b|אישור|הזמנה|אסמכתא/i;
 
 function isCancellation(text: string): boolean {
   return text.split('\n').some(l => CANCEL_LINE.test(l) && !NOT_CANCEL.test(l));
@@ -34,24 +35,45 @@ function count(re: RegExp, text: string): number {
   return (text.match(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)) ?? []).length;
 }
 
+const HEADER_SENDER = /^(?:from|מאת)\s*:\s*(.{1,100}?)\s*<([^<>\s@]+@[^<>\s]+)>\s*$/i;
+const HEADER_SUBJECT = /^(?:subject|נושא)\s*:\s*(.+)$/i;
+
+// Sender and subject from a plain "From: / Subject:" header in this segment.
+function segmentHeader(rows: string[]): Omit<CleanedText, 'text'> {
+  const out: Omit<CleanedText, 'text'> = {};
+  for (const r of rows.slice(0, 12)) {
+    const from = HEADER_SENDER.exec(r);
+    if (from && !out.sender) out.sender = { name: from[1].replace(/^["']|["']$/g, '').trim(), email: from[2].toLowerCase() };
+    const subj = HEADER_SUBJECT.exec(r);
+    if (subj && !out.subject) out.subject = subj[1].trim();
+  }
+  return out;
+}
+
 function buildContext(text: string, segmentIndex: number, sourceRef: string, meta: Omit<CleanedText, 'text'> = {}): SegmentContext {
   const hebrew = isMostlyHebrew(text);
   const order = detectNumericOrder(text, hebrew);
-  const rows = toLines(text);
+  const allRows = toLines(text);
+  const header = segmentHeader(allRows);
+  // Header lines ("From: Shop <a@b>", "Subject: …") are never booking
+  // fields: "From:" must not be read as a departure station.
+  const rows = allRows.filter(r => !isEmailHeaderLine(r));
+  const isCancel = isCancellation(text);
   return {
     text,
     rows,
     // Table cells become separate entries for label lookup.
     lines: rows.flatMap(r => r.split('\t')).map(c => c.trim()).filter(Boolean),
-    subject: segmentIndex === 0 ? meta.subject : undefined,
-    sender: segmentIndex === 0 ? meta.sender : undefined,
+    subject: (segmentIndex === 0 ? meta.subject : undefined) ?? header.subject,
+    sender: (segmentIndex === 0 ? meta.sender : undefined) ?? header.sender,
     order,
     hebrew,
     dates: findDates(text, order),
     providers: detectProviders(segmentIndex === 0 && meta.sender ? `${meta.sender.name} ${meta.sender.email}\n${text}` : text),
     segmentIndex,
     sourceRef,
-    isCancellation: isCancellation(text),
+    isCancellation: isCancel,
+    isModification: !isCancel && MODIFICATION_CUE.test(text),
   };
 }
 
@@ -108,7 +130,12 @@ function extractStructuredOrFallback(ctx: SegmentContext): Candidate[] {
   if (found.length) return found;
 
   const fallback = fallbackCategory(ctx);
-  if (!fallback) return [];
+  // Clearly a booking, but of no recognisable kind: offer it for review
+  // (editable, category to confirm) instead of rejecting the whole paste.
+  if (!fallback) {
+    if (!BOOKING_WORD.test(ctx.text) || !ctx.dates.length) return [];
+    return extractActivity(ctx, { force: true }).map(c => ({ ...c, categoryCertain: false }));
+  }
   let result: Candidate[] = [];
   switch (fallback.category) {
     case 'restaurant': result = extractRestaurant(ctx); break;

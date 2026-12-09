@@ -17,6 +17,7 @@ export interface SegmentContext {
   segmentIndex: number;
   sourceRef: string;
   isCancellation: boolean;
+  isModification: boolean;  // an amended / rescheduled booking
 }
 
 let keyCounter = 0;
@@ -36,6 +37,7 @@ export class CandidateBuilder {
       category,
       categoryCertain: certain,
       isCancellation: ctx.isCancellation,
+      isModification: ctx.isModification || undefined,
       fields: {},
       evidence: {},
       uncertain: {},
@@ -153,3 +155,59 @@ export function providerOf(ctx: SegmentContext, kinds: Array<ProviderInfo['kind'
 export function linesAfter(lines: string[], index: number, count: number): string {
   return lines.slice(index, index + count).join('\n');
 }
+
+// ---------- Generic facts shared by every category ----------
+
+const GENERIC_SENDER = /^(?:no-?reply|do-?not-?reply|notifications?|info|support|bookings?|reservations?|tickets?|team|customer (?:service|care)|mailer|admin)$/i;
+const SIGN_OFF = /^(?:kind regards|best regards|warm regards|regards|best wishes|sincerely|yours sincerely|see you soon|thank you|thanks|cheers|בברכה|תודה|להתראות)\b[^\n]{0,20}$/i;
+
+// The business that sent the confirmation: the sender's display name (when
+// it's a name, not "noreply"), else the name under the sign-off.
+export function businessName(ctx: SegmentContext): { name: string; evidence: string } | null {
+  const sender = ctx.sender?.name?.trim();
+  if (sender && sender.length >= 3 && !GENERIC_SENDER.test(sender) && !/@/.test(sender)) {
+    return { name: sender.slice(0, 100), evidence: `From: ${sender}` };
+  }
+  for (let i = 0; i < ctx.rows.length - 1; i++) {
+    if (!SIGN_OFF.test(ctx.rows[i])) continue;
+    const next = ctx.rows[i + 1]?.trim();
+    if (next && next.length >= 3 && next.length <= 60 && !/\d{3,}|@|https?:/i.test(next)) {
+      return { name: next.replace(/[.,]$/, ''), evidence: `${ctx.rows[i]} ${next}` };
+    }
+  }
+  return null;
+}
+
+function tidySentence(v: string): string {
+  const t = v.trim().replace(/[.\s]+$/, '').slice(0, 160);
+  return t ? t[0].toUpperCase() + t.slice(1) : t;
+}
+
+const NON_REFUNDABLE = /\bnon[- ]?refundable\b|\bnot refundable\b|\bno refunds?\b|ללא החזר|לא ניתן לבטל/i;
+const CANCEL_SENTENCE = /[^.\n]*\b(?:cancell?ation|cancel|refund(?:able)?)\b[^.\n]*/i;
+
+// A short, human-readable cancellation policy, if the e-mail states one.
+export function cancellationNote(ctx: SegmentContext): { text: string; evidence: string } | null {
+  for (const row of ctx.rows) {
+    const labeled = /^(?:cancell?ation(?: policy)?|מדיניות ביטול|ביטול)\s*[:：]\s*(.{3,})$/i.exec(row);
+    if (labeled) return { text: tidySentence(labeled[1]), evidence: row };
+  }
+  for (const row of ctx.rows) {
+    if (NON_REFUNDABLE.test(row)) return { text: 'Non-refundable', evidence: row };
+  }
+  for (const row of ctx.rows) {
+    const m = CANCEL_SENTENCE.exec(row);
+    if (m && /free|until|before|up to|חינם|עד/i.test(m[0]) && m[0].length <= 160) return { text: tidySentence(m[0]), evidence: row };
+  }
+  return null;
+}
+
+const EXCLUSION = /\b(?:is|are) not included\b|\bnot included\b|\bexcluded\b|\bat (?:an )?extra (?:cost|charge)\b|\bnot part of (?:the|your) booking\b|לא כלול/i;
+
+// What the booking explicitly does NOT include ("Equipment rental is not included.").
+export function exclusionsIn(ctx: SegmentContext): string[] {
+  return uniq(ctx.rows.filter(r => EXCLUSION.test(r) && r.length <= 160 && !/\b(?:tax|vat|מע"?מ)\b/i.test(r)).map(r => r.replace(/\.$/, '').trim()));
+}
+
+// An amended / rescheduled booking (not a cancellation).
+export const MODIFICATION_CUE = /\b(?:has|have) been (?:changed|modified|updated|amended|rescheduled|moved)\b|\bwas (?:changed|modified|updated|amended|rescheduled)\b|\b(?:updated|modified|amended|changed|rescheduled) (?:reservation|booking|confirmation|itinerary|ticket|order)s?\b|\b(?:reservation|booking|itinerary) (?:change|update|modification|amendment)\b|\breplaces? (?:the|your) (?:previous|earlier|original) (?:confirmation|booking|reservation)\b|\bnew (?:confirmed )?(?:time|date)\s*[:：]|ההזמנה (?:שונתה|עודכנה)|שינוי (?:ב)?הזמנה|עדכון הזמנה/i;

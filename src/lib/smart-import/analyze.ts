@@ -56,6 +56,13 @@ export function analyzeCandidates(input: AnalyzeInput): AnalyzedCandidate[] {
     const duplicate = trip.tripId ? findDuplicate(c, existingByTrip[trip.tripId]) : undefined;
     if (duplicate?.kind === 'possible') issues.push({ code: 'possible_duplicate', message: issueMessage('possible_duplicate') });
     if (duplicate?.kind === 'changed') issues.push({ code: 'update', message: issueMessage('update') });
+    // An amendment never becomes a new booking on its own; without the
+    // original in the trip the user decides what to do with it.
+    if (c.isModification && !duplicate) {
+      issues.push({ code: 'modification', message: 'זהו עדכון להזמנה, אך ההזמנה המקורית לא נמצאה בטיול — בדקו לפני שמירה כהזמנה חדשה' });
+    } else if (c.isModification && duplicate?.kind === 'possible') {
+      issues.push({ code: 'modification', message: issueMessage('modification') });
+    }
 
     let fp = fingerprint(c);
     // The same booking pasted twice in one import is a duplicate of itself.

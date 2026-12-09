@@ -46,13 +46,24 @@ const SEPARATORS = [
   /^[-=_*#]{5,}$/,
 ];
 const HEADER_START = /^(from|מאת)\s*:/i;
-// An e-mail header block has more header fields right below "From:"; a
-// "From : ZURICH AIRPORT" row inside an itinerary does not.
-const OTHER_HEADER = /^(?:to|sent|date|subject|cc|אל|נשלח|תאריך|נושא|עותק)\s*:/i;
+// An e-mail header names a mailbox ("From: Shop <a@b.c>") or is followed by
+// header-only fields (Subject / Sent / Cc). "To:" and "Date:" alone prove
+// nothing: an itinerary has "From: Zürich HB / To: Zürich Flughafen /
+// Date: …" and must stay one booking.
+const HEADER_ONLY_FIELD = /^(?:sent|subject|cc|bcc|reply-to|נשלח|נושא|עותק)\s*:/i;
+const MAILBOX = /@|<[^>]+>/;
 
-function isEmailHeader(lines: string[], i: number): boolean {
+export function isEmailHeader(lines: string[], i: number): boolean {
   if (!HEADER_START.test(lines[i].trim()) || lines[i].includes('\t')) return false;
-  return lines.slice(i + 1, i + 5).some(l => OTHER_HEADER.test(l.trim())) || /@|<[^>]+>/.test(lines[i]);
+  return MAILBOX.test(lines[i]) || lines.slice(i + 1, i + 5).some(l => HEADER_ONLY_FIELD.test(l.trim()));
+}
+
+// Lines of an e-mail header block (never booking fields): the sender and
+// recipients with a mailbox, the subject, the sending date/time.
+export function isEmailHeaderLine(line: string): boolean {
+  const t = line.trim();
+  return /^(?:from|to|cc|bcc|reply-to|מאת|אל|עותק)\s*:/i.test(t) && MAILBOX.test(t)
+    || /^(?:subject|נושא|sent|נשלח)\s*:/i.test(t);
 }
 
 // Split a paste into independent confirmations. Headers ("From:") only start

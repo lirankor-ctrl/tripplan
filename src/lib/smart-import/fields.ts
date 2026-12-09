@@ -38,6 +38,7 @@ const PROVIDER: FieldSpec = { key: 'provider', label: 'ספק / אתר הזמנ�
 
 const TRANSPORT_FIELDS = (carrier: string, from: string, to: string): FieldSpec[] => [
   { key: 'carrier', label: carrier, type: 'text' },
+  { key: 'serviceNumber', label: 'מספר רכבת / קו', type: 'text' },
   { key: 'from', label: from, type: 'text', required: true },
   { key: 'to', label: to, type: 'text', required: true },
   { key: 'departureDate', label: 'תאריך יציאה', type: 'date', required: true },
@@ -46,7 +47,9 @@ const TRANSPORT_FIELDS = (carrier: string, from: string, to: string): FieldSpec[
   { key: 'arrivalTime', label: 'שעת הגעה (מקומית)', type: 'time' },
   REF, PROVIDER,
   { key: 'passengers', label: 'נוסעים', type: 'text' },
+  { key: 'cabinClass', label: 'מחלקה', type: 'text' },
   { key: 'seats', label: 'מושבים', type: 'text' },
+  { key: 'cancellationPolicy', label: 'מדיניות ביטול', type: 'text' },
 ];
 
 export const FIELD_SPECS: Record<BookingCategory, FieldSpec[]> = {
@@ -125,6 +128,7 @@ export const FIELD_SPECS: Record<BookingCategory, FieldSpec[]> = {
     { key: 'date', label: 'תאריך', type: 'date', required: true },
     { key: 'time', label: 'שעה', type: 'time', required: true },
     { key: 'guests', label: 'סועדים', type: 'text' },
+    { key: 'cancellationPolicy', label: 'מדיניות ביטול', type: 'text', secondary: true },
     REF, PROVIDER,
     ...PRICE_FIELDS,
   ],
@@ -135,8 +139,11 @@ export const FIELD_SPECS: Record<BookingCategory, FieldSpec[]> = {
     { key: 'address', label: 'כתובת', type: 'text' },
     { key: 'city', label: 'עיר', type: 'text' },
     { key: 'date', label: 'תאריך', type: 'date', required: true },
-    { key: 'time', label: 'שעה', type: 'time' },
-    { key: 'tickets', label: 'כרטיסים', type: 'text' },
+    { key: 'time', label: 'שעת התחלה', type: 'time' },
+    { key: 'endTime', label: 'שעת סיום', type: 'time' },
+    { key: 'tickets', label: 'משתתפים / כרטיסים', type: 'text' },
+    { key: 'cancellationPolicy', label: 'מדיניות ביטול', type: 'text' },
+    { key: 'notIncluded', label: 'לא כלול', type: 'text' },
     REF, PROVIDER,
     ...PRICE_FIELDS,
   ],

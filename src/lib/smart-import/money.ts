@@ -263,6 +263,11 @@ export function summarizePayment(text: string): PaymentSummary {
     result.total = totalHit.amount;
     result.totalEvidence = totalHit.line;
     result.currency = totalHit.currency ?? undefined;
+  } else if (paid && !balance && !deposit && /\btotal\b|\bin full\b|\bamount paid\b|סה["״]?כ|שולם במלואו/i.test(paid.label || paid.line)) {
+    // "Total paid: CHF 32.00" with nothing left to pay: that IS the price.
+    result.total = paid.amount;
+    result.currency = paid.currency ?? undefined;
+    result.totalEvidence = paid.line;
   } else if (deposit && balance && deposit.currency === balance.currency) {
     // Derived, not stated → always reviewed.
     result.total = round2(deposit.amount + balance.amount);

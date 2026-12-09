@@ -68,6 +68,8 @@ export interface BookingDetails {
   guests?: string;
   roomType?: string;
   cancellationPolicy?: string;
+  endTime?: string;            // activities: when it finishes
+  exclusions?: string[];       // what the booking explicitly does not include
   address?: string;
   extra?: Record<string, string>;
   // Imported details (all optional; manually created bookings have none).

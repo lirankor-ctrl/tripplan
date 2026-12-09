@@ -3,10 +3,13 @@
 import type { ActivityType } from '../../types';
 import type { Candidate } from '../types';
 import { L, cleanValue, findLabeled, findReference } from '../labels';
-import { CandidateBuilder, applyPayment, dateIn, datesIn, providerOf, timeIn, type SegmentContext } from './common';
+import { CandidateBuilder, applyPayment, businessName, cancellationNote, dateIn, datesIn, exclusionsIn, providerOf, timeIn, type SegmentContext } from './common';
+import { findAllLabeled } from '../labels';
 
-export const RESTAURANT_CUE = /\brestaurant\b|table for|party of|\bdiners?\b|dinner|lunch|brunch|opentable|thefork|\bresy\b|מסעדה|שולחן ל|סועדים|ארוחת/i;
-export const ACTIVITY_CUE = /tickets?|admission|entry|\btour\b|museum|concert|\bshow\b|performance|theat(?:er|re)|attraction|excursion|experience|activity|match|game|stadium|venue|festival|exhibition|park|cruise|כרטיס|כניסה|סיור|מוזיאון|הופעה|מופע|הצגה|אטרקציה|פעילות|משחק|אצטדיון|פסטיבל|תערוכה|פארק|שייט/i;
+export const RESTAURANT_CUE = /\brestaurant\b|table for|party of|\bdiners?\b|dinner|lunch|brunch|opentable|thefork|\bresy\b|\btable\b|\bmenu\b|\bbistro\b|brasserie|trattoria|osteria|taverna|\bgrill\b|steakhouse|pizzeria|\bcaf[eé]\b|eatery|gastro(?:pub|nomy)?\b|מסעדה|שולחן|סועדים|ארוחת|ביסטרו/i;
+// Paid experiences of any kind — tickets, tours, lessons, classes, workshops,
+// excursions, sports. No need for the literal word "activity".
+export const ACTIVITY_CUE = /tickets?|admission|entry|\btour\b|museum|concert|\bshow\b|performance|theat(?:er|re)|attraction|excursion|experience|activity|match|game|stadium|venue|festival|exhibition|park|cruise|\blessons?\b|workshop|\bcourse\b|\b(?:private|group|cooking|yoga|dance|art|pottery|surf|ski|snowboard|language|fitness|climbing|diving) class(?:es)?\b|ski school|snow school|ski pass|lift pass|meeting point|guided|sightseeing|safari|rafting|diving|snorkel|surfing|\byoga\b|climbing|paraglid|kayak|canoe|horse riding|bike tour|segway|escape room|\bspa\b|tasting|participants|כרטיס|כניסה|סיור|מוזיאון|הופעה|מופע|הצגה|אטרקציה|פעילות|משחק|אצטדיון|פסטיבל|תערוכה|פארק|שייט|שיעור|סדנה|קורס|נקודת מפגש|משתתפים/i;
 
 const RESTAURANT_NAME: RegExp[] = [
   /(?:reservation|table|booking)\s+(?:is\s+confirmed\s+)?(?:at|for)\s+(.{2,60}?)(?:\s+(?:is|on|for)\b|[.!,\n]|$)/i,
@@ -19,6 +22,46 @@ const ACTIVITY_NAME: RegExp[] = [
   /you(?:'re| are) going to\s+(.{3,100}?)(?:[.!\n]|$)/i,
   /(?:הכרטיסים|ההזמנה) (?:שלך|שלכם) ל(.{3,80}?)(?: אושרה| מוכנים|[.,\n]|$)/,
 ];
+// "Your private ski lesson is confirmed." — the booked thing itself.
+const YOUR_X_CONFIRMED = /\byour\s+([A-Za-z][A-Za-z' -]{2,60}?)\s+(?:is|are|has been|have been)\s+(?:confirmed|booked|reserved)\b/i;
+const GENERIC_NOUN = /^(?:(?:existing|new|updated|online)\s+)?(?:booking|reservation|order|tickets?|table|payment|request|purchase|place|seat|spot|rail tickets?|train tickets?)$/i;
+// Subject → name: "Private ski lesson confirmation SS-270121" → "Private ski lesson".
+const SUBJECT_NOISE = /\b(?:booking|reservation|order|ticket|tickets)?\s*(?:confirmation|confirmed|receipt|details|voucher|e-?ticket)\b|\byour\b|\b(?:re|fwd?):\s*|#?\b[A-Z]{0,4}-?\d[\w-]{3,}\b|[:–—|-]\s*$/gi;
+
+function capitalize(v: string): string {
+  return v ? v[0].toUpperCase() + v.slice(1) : v;
+}
+
+function nameFromSubject(subject: string | undefined): string | null {
+  if (!subject) return null;
+  const name = cleanValue(subject.replace(SUBJECT_NOISE, ' ').replace(/\s{2,}/g, ' '), 120);
+  return name.length >= 4 && !GENERIC_NOUN.test(name) ? capitalize(name) : null;
+}
+
+// First labeled value that really holds a time ("Start: 09:00").
+function labeledTime(ctx: SegmentContext, label: RegExp): { time: string; line: string } | null {
+  for (const hit of findAllLabeled(ctx.lines, label)) {
+    const t = timeIn(hit.value);
+    if (t) return { time: t, line: hit.line };
+  }
+  return null;
+}
+
+// Facts every reservation-like booking shares: amended times, end time,
+// cancellation policy, what is not included.
+function fillCommonFacts(b: CandidateBuilder, ctx: SegmentContext): void {
+  const prev = labeledTime(ctx, L.previousTime);
+  if (prev) b.detail('previous', { time: prev.time });
+  const end = labeledTime(ctx, L.endTime);
+  if (end && end.time !== b.c.fields.time) b.set('endTime', end.time, end.line);
+  const cancel = cancellationNote(ctx);
+  if (cancel) b.set('cancellationPolicy', cancel.text, cancel.evidence);
+  const excluded = exclusionsIn(ctx);
+  if (excluded.length) {
+    b.set('notIncluded', excluded.join('; ').slice(0, 200), excluded[0]);
+    b.detail('exclusions', excluded);
+  }
+}
 
 const ACTIVITY_TYPE_CUES: Array<[ActivityType, RegExp]> = [
   // Concerts before sports: arenas and stadiums host both.
@@ -54,8 +97,11 @@ function fillWhenWhere(b: CandidateBuilder, ctx: SegmentContext): void {
     if (distinct.length === 1) b.set('date', all[0].iso, all[0].hit.text, all[0].issue);
     else if (distinct.length > 1) { b.set('date', all[0].iso, all[0].hit.text, 'ambiguous'); }
   }
-  const t = timeHit ? timeIn(timeHit.value) : (dateHit ? timeIn(dateHit.value) : null);
-  if (t) b.set('time', t, (timeHit ?? dateHit)!.line);
+  // An amended booking's "New confirmed time" wins; "Previous time" never counts.
+  const newTime = labeledTime(ctx, L.newTime);
+  const startTime = labeledTime(ctx, L.time);
+  const t = newTime?.time ?? startTime?.time ?? (timeHit ? timeIn(timeHit.value) : (dateHit ? timeIn(dateHit.value) : null));
+  if (t) b.set('time', t, newTime?.line ?? startTime?.line ?? (timeHit ?? dateHit)!.line);
   else {
     const m = /(?:\bat\b|בשעה|@)\s*(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)/i.exec(ctx.text);
     const t2 = m ? timeIn(m[0].replace(/^(?:at|בשעה|@)\s*/i, '').replace(/^(\d{1,2})(\s*[ap])/i, '$1:00$2')) : null;
@@ -76,7 +122,11 @@ export function extractRestaurant(ctx: SegmentContext): Candidate[] {
     const m = re.exec(ctx.text);
     if (m) { b.set('name', cleanValue(m[1], 100), m[0]); break; }
   }
+  const business = businessName(ctx);
+  // The restaurant itself usually sends the confirmation.
+  if (!b.has('name') && business && !providerOf(ctx, ['restaurant'])) b.set('name', business.name, business.evidence);
   fillWhenWhere(b, ctx);
+  fillCommonFacts(b, ctx);
   const party = /(?:party of|table for|for)\s+(\d{1,2})\b(?:\s*(?:people|guests|persons|diners))?|(\d{1,2})\s*(?:people|guests|persons|diners|סועדים|אורחים)/i.exec(ctx.text);
   const guests = findLabeled(ctx.lines, L.guests);
   if (guests) b.set('guests', cleanValue(guests.value, 40), guests.line);
@@ -90,8 +140,8 @@ export function extractRestaurant(ctx: SegmentContext): Candidate[] {
   return b.has('name') || b.has('date') ? [b.c] : [];
 }
 
-export function extractActivity(ctx: SegmentContext): Candidate[] {
-  if (!ACTIVITY_CUE.test(ctx.text)) return [];
+export function extractActivity(ctx: SegmentContext, opts: { force?: boolean } = {}): Candidate[] {
+  if (!opts.force && !ACTIVITY_CUE.test(ctx.text)) return [];
   const b = new CandidateBuilder(ctx, 'activity', true);
   const named = findLabeled(ctx.lines, L.activity);
   if (named) b.set('name', cleanValue(named.value, 120), named.line);
@@ -99,7 +149,17 @@ export function extractActivity(ctx: SegmentContext): Candidate[] {
     const m = re.exec(ctx.text);
     if (m) { b.set('name', cleanValue(m[1], 120), m[0]); break; }
   }
+  if (!b.has('name')) {
+    const m = YOUR_X_CONFIRMED.exec(ctx.text);
+    const thing = m ? cleanValue(m[1], 120) : '';
+    if (thing && !GENERIC_NOUN.test(thing)) b.set('name', capitalize(thing), m![0]);
+  }
+  if (!b.has('name')) {
+    const fromSubject = nameFromSubject(ctx.subject);
+    if (fromSubject) b.set('name', fromSubject, `Subject: ${ctx.subject}`);
+  }
   fillWhenWhere(b, ctx);
+  fillCommonFacts(b, ctx);
   const venue = findLabeled(ctx.lines, L.venue);
   if (venue) b.set('venue', cleanValue(venue.value, 160), venue.line);
   const tickets = findLabeled(ctx.lines, L.tickets);
@@ -109,7 +169,9 @@ export function extractActivity(ctx: SegmentContext): Candidate[] {
   const type = guessActivityType(`${b.c.fields.name ?? ''}\n${ctx.text}`);
   if (type) b.set('activityType', type, b.c.fields.name ?? type);
   const provider = providerOf(ctx, ['activity']);
+  const business = businessName(ctx);
   if (provider) b.set('provider', provider.name, provider.name);
+  else if (business) b.set('provider', business.name, business.evidence);
   applyPayment(b, ctx.text);
   if (!b.has('name')) b.c.uncertain.name = 'missing';
   if (!b.has('date')) b.c.uncertain.date = 'missing';

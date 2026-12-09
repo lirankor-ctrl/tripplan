@@ -21,7 +21,8 @@ export type IssueCode =
   | 'trip_mismatch'      // preferred trip doesn't fit the booking dates
   | 'possible_duplicate'
   | 'update'             // same booking already exists with different details
-  | 'cancellation';      // a cancellation notice — never applied automatically
+  | 'cancellation'       // a cancellation notice — never applied automatically
+  | 'modification';      // an amended booking — applied only after approval
 
 export interface Issue {
   field?: string;
@@ -41,6 +42,9 @@ export interface Candidate {
   categoryCertain: boolean;
   provider?: string;
   isCancellation: boolean;
+  // An amended / rescheduled confirmation: updates an existing booking
+  // after the user approves; never saved as a new one automatically.
+  isModification?: boolean;
   fields: Fields;
   evidence: Record<string, string>;   // field → source snippet it came from
   uncertain: Record<string, IssueCode>; // field → why it needs review

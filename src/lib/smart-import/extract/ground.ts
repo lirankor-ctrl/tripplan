@@ -2,7 +2,7 @@
 
 import type { BookingCategory, Candidate } from '../types';
 import { L, cleanValue, findLabeled, findReference } from '../labels';
-import { CandidateBuilder, applyPayment, dateIn, providerOf, timeIn, type SegmentContext } from './common';
+import { CandidateBuilder, applyPayment, businessName, cancellationNote, dateIn, providerOf, timeIn, type SegmentContext } from './common';
 import { findTimes } from '../dates';
 
 export const GROUND_CUES: Array<[BookingCategory, RegExp]> = [
@@ -36,7 +36,9 @@ export function extractGround(ctx: SegmentContext, category: BookingCategory): C
 
   const depHit = findLabeled(ctx.lines, L.departure, { allowNoColon: true }) ?? findLabeled(ctx.lines, L.date, { allowNoColon: true });
   const arrHit = findLabeled(ctx.lines, L.arrival, { allowNoColon: true });
-  const depDate = depHit ? dateIn(depHit.value, ctx) : dateIn(ctx.text, ctx);
+  // "Departure: 10:02" carries only the time; the date is on "Travel date:".
+  const dateHit = findLabeled(ctx.lines, L.date, { allowNoColon: true });
+  const depDate = (depHit && dateIn(depHit.value, ctx)) || (dateHit && dateIn(dateHit.value, ctx)) || dateIn(ctx.rows.join('\n'), ctx);
   if (depDate) b.set('departureDate', depDate.iso, depDate.hit.text, depDate.issue);
   const depTime = depHit ? timeIn(depHit.value) : null;
   const arrTimeHit = arrHit ? findTimes(arrHit.value)[0] : undefined;
@@ -52,9 +54,18 @@ export function extractGround(ctx: SegmentContext, category: BookingCategory): C
 
   const supplier = findLabeled(ctx.lines, L.supplier);
   const provider = providerOf(ctx, [category === 'transfer' ? 'transfer' : category as 'train' | 'bus' | 'ferry']);
+  const business = businessName(ctx);
   if (supplier) b.set('carrier', cleanValue(supplier.value, 80), supplier.line);
   else if (provider) b.set('carrier', provider.name, provider.name);
+  else if (business) b.set('carrier', business.name, business.evidence);
   if (provider) b.set('provider', provider.name, provider.name);
+  else if (business) b.set('provider', business.name, business.evidence);
+  const service = findLabeled(ctx.lines, L.serviceNumber);
+  if (service && /\d/.test(service.value)) b.set('serviceNumber', cleanValue(service.value, 30), service.line);
+  const cls = findLabeled(ctx.lines, L.cabinClass);
+  if (cls) b.set('cabinClass', travelClass(cls.value), cls.line);
+  const cancel = cancellationNote(ctx);
+  if (cancel) b.set('cancellationPolicy', cancel.text, cancel.evidence);
   const passengers = findLabeled(ctx.lines, L.passengers);
   if (passengers) b.set('passengers', cleanValue(passengers.value, 120), passengers.line);
   const seats = findLabeled(ctx.lines, L.seats, { allowNoColon: true });
@@ -65,4 +76,12 @@ export function extractGround(ctx: SegmentContext, category: BookingCategory): C
 
   if (!b.has('from') && !b.has('to') && !b.has('departureDate')) return [];
   return [b.c];
+}
+
+// "1st class" → "First class", "2nd" → "Second class"; others as written.
+function travelClass(v: string): string {
+  const t = cleanValue(v, 40);
+  if (/^(?:1st|first)\b/i.test(t)) return 'First class';
+  if (/^(?:2nd|second)\b/i.test(t)) return 'Second class';
+  return t;
 }

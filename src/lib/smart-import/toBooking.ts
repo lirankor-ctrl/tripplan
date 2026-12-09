@@ -103,6 +103,7 @@ export function toBooking(category: BookingCategory, f: Fields, opts: { priceInc
       cabinClass: f.cabinClass, segmentStatus: f.segmentStatus, duration: f.duration,
       operatedBy: f.operatedBy && f.operatedBy !== f.carrier ? f.operatedBy : undefined,
       freeCancellationUntil: f.freeCancellationUntil,
+      cancellationPolicy: f.cancellationPolicy,
       car: isCar ? compact({
         vehicle: f.vehicle, models: f.models, transmission: f.transmission,
         passengerCapacity: num(f.passengerCapacity), luggageCapacity: num(f.luggageCapacity),
@@ -119,7 +120,8 @@ export function toBooking(category: BookingCategory, f: Fields, opts: { priceInc
         transport_type: TRANSPORT_OF[category] ?? 'other',
         type: category === 'flight' && sameCountry(f.from, f.to) ? 'internal' : 'international',
         airline: (isCar ? f.company : f.carrier) || f.provider || undefined,
-        flight_number: category === 'flight' ? f.flightNumber || undefined : undefined,
+        // Trains / buses keep their service number ("IC 999") in the same column.
+        flight_number: (category === 'flight' ? f.flightNumber : isCar ? undefined : f.serviceNumber) || undefined,
         departure_airport: (isCar ? f.pickupLocation : f.from) || undefined,
         arrival_airport: (isCar ? f.returnLocation : f.to) || undefined,
         departure_date: (isCar ? f.pickupDate : f.departureDate) || undefined,
@@ -163,10 +165,17 @@ export function toBooking(category: BookingCategory, f: Fields, opts: { priceInc
         name: f.name || undefined, city: f.city || undefined,
         date: f.date || undefined, time: f.time || undefined,
         location: [f.venue, f.address].filter(Boolean).join(', ') || undefined,
-        notes: notesFrom([[isEvent ? 'כרטיסים' : 'סועדים', isEvent ? f.tickets : f.guests]]),
+        notes: notesFrom([
+          [isEvent ? 'משתתפים / כרטיסים' : 'סועדים', isEvent ? f.tickets : f.guests],
+          ['עד השעה', f.endTime], ['ביטול', f.cancellationPolicy], ['לא כלול', f.notIncluded],
+        ]),
         price,
         ...(isEvent ? { activity_type: activity } : {}),
-        details: compact({ payment: pay, address: f.address, guests: f.guests, extra: compact({ venue: f.venue, tickets: f.tickets }) as Record<string, string> | undefined }),
+        details: compact({
+          payment: pay, address: f.address, guests: f.guests, endTime: f.endTime, cancellationPolicy: f.cancellationPolicy,
+          exclusions: (list('exclusions') as string[] | undefined) ?? (f.notIncluded ? f.notIncluded.split('; ') : undefined),
+          extra: compact({ venue: f.venue, tickets: f.tickets }) as Record<string, string> | undefined,
+        }),
         ...common,
       },
     };
