@@ -113,8 +113,11 @@ describe('commit with a file source', () => {
 });
 
 describe('cleanup and quota', () => {
-  it('abandoned reservations older than a day are removed and their paths returned', async () => {
-    await db.query(`update public.import_sources set created_at = now() - interval '2 days' where sha256 = $1`, [SHA2]);
+  it('abandoned reservations untouched for two days are removed and their paths returned', async () => {
+    // Bypass the updated_at touch trigger to age the row.
+    await db.exec(`set session_replication_role = replica`);
+    await db.query(`update public.import_sources set created_at = now() - interval '3 days', updated_at = now() - interval '3 days' where sha256 = $1`, [SHA2]);
+    await db.exec(`set session_replication_role = default`);
     const r = await reserve(A, pdf('d'.repeat(64)));
     expect(r.cleanup).toEqual([`${A}/${SHA2}.pdf`]);
   });

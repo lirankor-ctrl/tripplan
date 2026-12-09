@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
-const SUPABASE_STUBS = `
+export const SUPABASE_STUBS = `
 create role anon nologin;
 create role authenticated nologin;
 create schema auth;
@@ -39,10 +39,23 @@ grant select on storage.buckets to authenticated;
 `;
 
 // Supabase grants table privileges to these roles by default; RLS decides.
-const SUPABASE_GRANTS = `
+export const SUPABASE_GRANTS = `
 grant usage on schema public to anon, authenticated;
 grant all on all tables in schema public to anon, authenticated;
 `;
+
+// Schema + migrations, in the order bootDatabase applies them (also used by
+// the real-Postgres concurrency tests).
+export function databaseScripts(opts: { skip?: string } = {}): { schema: string; migrations: Array<{ name: string; sql: string }> } {
+  const rawSchema = readFileSync(path.join(ROOT, 'supabase/schema.sql'), 'utf8');
+  const schema = rawSchema.replace('create extension if not exists "pgcrypto";', '');
+  const migrationsDir = path.join(ROOT, 'supabase/migrations');
+  const lf = (t: string) => t.replace(/\r\n/g, '\n');
+  const same = (sql: string) => lf(sql) === lf(rawSchema);
+  const migrations = readdirSync(migrationsDir).filter(n => n.endsWith('.sql') && n !== opts.skip).sort()
+    .map(name => ({ name, sql: readFileSync(path.join(migrationsDir, name), 'utf8') })).filter(m => !same(m.sql));
+  return { schema, migrations };
+}
 
 export async function bootDatabase(opts: { skip?: string } = {}): Promise<PGlite> {
   const db = new PGlite();

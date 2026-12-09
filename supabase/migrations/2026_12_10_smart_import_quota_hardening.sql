@@ -4,27 +4,47 @@
 -- NON-DESTRUCTIVE and re-runnable. No table, column or row changes.
 -- Requires 2026_12_08_smart_import.sql and 2026_12_09_smart_import_files.sql.
 --
--- Fixes three ways the storage quota could be exceeded:
---   1. Race: parallel requests (several tabs, or a script) each read the
---      same usage and all passed. Quota checks now run one at a time
---      (transaction-scoped advisory lock).
---   2. Size mismatch: a reservation declared a small size but the upload
---      policy accepted any object up to the bucket limit (10 MB). Usage is
---      now the REAL stored bytes, and a reservation still waiting for its
---      upload is charged at the largest file it could receive.
---   3. Direct deletion: the owner could delete an original straight through
---      the Storage API while bookings / history still pointed at it. Objects
---      are now deletable only once their import_sources row is gone (the
---      app's own delete and cleanup flows already remove the row first).
+-- How Supabase Storage behaves (why the rules below look the way they do):
+--   * The INSERT policy is checked when an upload STARTS, before the size is
+--     known; the object row is written later by the Storage server itself.
+--     So the policy can neither see nor cap the size (only the bucket's
+--     file_size_limit does), and an upload that started while its
+--     reservation was pending can still land after the row changed.
+--   * A resumable (TUS) upload can stay open for up to 24 hours.
+--   * remove() deletes only the rows the DELETE policy lets the caller see;
+--     protected objects are silently skipped (no error, empty result).
 --
--- smart_import_reserve_file and smart_import_commit are the exact 12_09
--- bodies with only the lock and the two usage lines changed.
+-- Rules:
+--   1. Usage (_si_usage) = extracted text + every object really in the
+--      bucket (by folder, whether or not a row still points at it) + each
+--      unfinished upload (pending or failed, no object yet) at the most it
+--      can still receive (the bucket's per-file limit).
+--   2. A new reservation is admitted only if usage + max(declared size,
+--      per-file limit) fits, per user and app-wide.
+--   3. Quota decisions run one at a time (transaction-scoped advisory lock)
+--      in smart_import_reserve_file and smart_import_commit.
+--   4. Unfinished-upload rows keep their charge for two days (longer than
+--      any upload can stay open): cleanup waits two days of inactivity and
+--      smart_import_delete_source refuses to drop them earlier.
+--   5. Originals can be deleted through Storage only once their
+--      import_sources row is gone (the app's delete and cleanup flows
+--      already remove the row first).
+--
+-- smart_import_reserve_file / smart_import_commit / smart_import_delete_source
+-- are the exact 12_09 bodies with only the lines above changed.
 ------------------------------------------------------------
 
--- Bytes really held for a user (p_uid) or the whole app (p_uid null):
--- extracted text + stored objects + pending reservations not yet uploaded
--- (charged at the bucket's per-file maximum, since that is what the upload
--- policy still allows them to receive).
+-- The most one upload into the bucket can be. Without a bucket limit, fall
+-- back to the whole per-user quota (the bucket must keep a limit).
+create or replace function public._si_upload_cap()
+returns bigint language sql stable security definer set search_path = '' as $$
+  select coalesce(
+    (select b.file_size_limit from storage.buckets b where b.id = 'smart-import-sources'),
+    (select st.max_bytes_per_user from public.smart_import_settings st where st.id)
+  )
+$$;
+
+-- Bytes held, or still claimable, for a user (p_uid) or the app (p_uid null).
 create or replace function public._si_usage(p_uid uuid)
 returns bigint language sql stable security definer set search_path = '' as $$
   select
@@ -33,9 +53,10 @@ returns bigint language sql stable security definer set search_path = '' as $$
   + coalesce((select sum(coalesce((o.metadata->>'size')::bigint, 0)) from storage.objects o
               where o.bucket_id = 'smart-import-sources'
                 and (p_uid is null or (storage.foldername(o.name))[1] = p_uid::text)), 0)
-  + coalesce((select sum(greatest(coalesce(s.file_bytes, 0), (select st.max_file_bytes from public.smart_import_settings st where st.id)))
+  + coalesce((select sum(greatest(coalesce(s.file_bytes, 0), public._si_upload_cap()))
               from public.import_sources s
-              where (p_uid is null or s.user_id = p_uid) and s.storage_path is not null and s.upload_status = 'pending'
+              where (p_uid is null or s.user_id = p_uid) and s.storage_path is not null
+                and s.upload_status in ('pending', 'failed')
                 and not exists (select 1 from storage.objects o where o.bucket_id = s.storage_bucket and o.name = s.storage_path)), 0)
 $$;
 
@@ -49,7 +70,7 @@ declare
   v_size bigint;
   v_sha text := lower(coalesce(p->>'sha256', ''));
   v_src public.import_sources;
-  v_used bigint; v_total bigint; v_path text; v_status text;
+  v_used bigint; v_total bigint; v_path text; v_status text; v_charge bigint;
   v_cleanup jsonb := '[]'::jsonb;
 begin
   select * into s from public.smart_import_settings where id;
@@ -65,11 +86,12 @@ begin
   -- One quota decision at a time (held until the request's transaction ends).
   perform pg_advisory_xact_lock(hashtext('smart_import_quota'));
 
-  -- Abandoned reservations (never linked to an import, older than a day):
+  -- Abandoned reservations (never linked to an import, untouched for two
+  -- days: longer than any upload, including a resumable one, can stay open):
   -- remove the rows and hand back their paths so the client deletes the objects.
   for v_src in
     delete from public.import_sources x
-    where x.user_id = v_uid and x.storage_path is not null and x.created_at < now() - interval '1 day'
+    where x.user_id = v_uid and x.storage_path is not null and x.updated_at < now() - interval '2 days'
       and not exists (select 1 from public.smart_import_source_links l where l.source_id = x.id)
       and not exists (select 1 from public.import_items i where i.source_id = x.id)
       and not exists (select 1 from public.trip_documents d where d.import_source_id = x.id)
@@ -87,6 +109,10 @@ begin
       v_status := case when public._si_object_ok(v_src.storage_bucket, v_src.storage_path, v_src.file_bytes, v_src.mime_type)
                        then 'uploaded' else 'pending' end;
       update public.import_sources set upload_status = v_status, updated_at = now() where id = v_src.id;
+      -- A retry adds nothing (an unfinished upload is already charged at the
+      -- maximum), but never let it proceed while the quotas are already exceeded.
+      if public._si_usage(v_uid) > s.max_bytes_per_user then raise exception 'user_quota_exceeded' using errcode = '53400'; end if;
+      if public._si_usage(null) > s.max_total_bytes then raise exception 'app_quota_exceeded' using errcode = '53400'; end if;
     end if;
     return jsonb_build_object('source_id', v_src.id, 'storage_path', v_src.storage_path,
       'upload_status', v_status, 'existing', true, 'cleanup', v_cleanup);
@@ -96,10 +122,13 @@ begin
      >= s.max_imports_per_day then
     raise exception 'rate_limited' using errcode = '53400';
   end if;
+  -- Admission is charged at the most this reservation can receive: the
+  -- upload policy cannot see the size, only the bucket limit caps it.
+  v_charge := greatest(v_size, public._si_upload_cap());
   v_used := public._si_usage(v_uid);
   v_total := public._si_usage(null);
-  if v_used + v_size > s.max_bytes_per_user then raise exception 'user_quota_exceeded' using errcode = '53400'; end if;
-  if v_total + v_size > s.max_total_bytes then raise exception 'app_quota_exceeded' using errcode = '53400'; end if;
+  if v_used + v_charge > s.max_bytes_per_user then raise exception 'user_quota_exceeded' using errcode = '53400'; end if;
+  if v_total + v_charge > s.max_total_bytes then raise exception 'app_quota_exceeded' using errcode = '53400'; end if;
 
   -- The path never contains the user's file name.
   v_path := v_uid::text || '/' || v_sha || '.' || public._si_file_ext(v_mime);
@@ -234,33 +263,61 @@ begin
   return jsonb_build_object('import_id', v_import, 'replayed', false, 'items', v_results);
 end $$;
 
+create or replace function public.smart_import_delete_source(p_source_id uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_uid uuid := public._si_uid(); v_src record;
+begin
+  select * into v_src from public.import_sources where id = p_source_id and user_id = v_uid for update;
+  if not found then raise exception 'source_not_found' using errcode = '42501'; end if;
+  -- An unfinished upload may still land (Storage checks the policy when the
+  -- upload starts): keep its row, and so its quota charge, until cleanup.
+  if v_src.storage_path is not null and v_src.upload_status <> 'uploaded'
+     and v_src.updated_at > now() - interval '2 days' then
+    return jsonb_build_object('status', 'in_use');
+  end if;
+  if exists (select 1 from public.import_items where source_id = p_source_id and status in ('saved', 'updated', 'needs_review'))
+     or exists (select 1 from public.smart_import_source_links l join public.smart_imports i on i.id = l.import_id
+                where l.source_id = p_source_id and i.status <> 'reverted')
+     or exists (select 1 from public.trip_documents where import_source_id = p_source_id)
+     or exists (select 1 from public.flights where import_source_id = p_source_id)
+     or exists (select 1 from public.hotels where import_source_id = p_source_id)
+     or exists (select 1 from public.restaurants where import_source_id = p_source_id)
+     or exists (select 1 from public.events where import_source_id = p_source_id) then
+    return jsonb_build_object('status', 'in_use');
+  end if;
+  delete from public.import_sources where id = p_source_id and user_id = v_uid;
+  return jsonb_build_object('status', 'deleted', 'storage_bucket', v_src.storage_bucket, 'storage_path', v_src.storage_path);
+end $$;
+
 drop policy if exists "smart_import_sources_delete_own" on storage.objects;
 create policy "smart_import_sources_delete_own" on storage.objects
   for delete to authenticated
   using (
     bucket_id = 'smart-import-sources'
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (storage.foldername(objects.name))[1] = auth.uid()::text
     and not exists (
       select 1 from public.import_sources s
-      where s.storage_bucket = 'smart-import-sources' and s.storage_path = name
+      where s.storage_bucket = 'smart-import-sources' and s.storage_path = objects.name
     )
   );
 
 do $$
+declare f text;
 begin
-  revoke all on function public._si_usage(uuid) from public;
-  revoke all on function public._si_usage(uuid) from anon, authenticated;
-  revoke all on function public.smart_import_reserve_file(jsonb) from public;
-  revoke all on function public.smart_import_reserve_file(jsonb) from anon;
-  grant execute on function public.smart_import_reserve_file(jsonb) to authenticated;
-  revoke all on function public.smart_import_commit(jsonb) from public;
-  revoke all on function public.smart_import_commit(jsonb) from anon;
-  grant execute on function public.smart_import_commit(jsonb) to authenticated;
+  foreach f in array array['_si_upload_cap()', '_si_usage(uuid)'] loop
+    execute format('revoke all on function public.%s from public', f);
+    execute format('revoke all on function public.%s from anon, authenticated', f);
+  end loop;
+  foreach f in array array['smart_import_reserve_file(jsonb)', 'smart_import_commit(jsonb)', 'smart_import_delete_source(uuid)'] loop
+    execute format('revoke all on function public.%s from public', f);
+    execute format('revoke all on function public.%s from anon', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
 end $$;
 
 ------------------------------------------------------------
--- Rollback: re-run the smart_import_reserve_file / smart_import_commit
--- definitions and the "smart_import_sources_delete_own" policy from
--- 2026_12_09_smart_import_files.sql / 2026_12_08_smart_import.sql, then
---   drop function public._si_usage(uuid);
+-- Rollback: re-run the smart_import_reserve_file / smart_import_commit /
+-- smart_import_delete_source definitions from 2026_12_09_smart_import_files.sql
+-- and the "smart_import_sources_delete_own" policy from 2026_12_08_smart_import.sql,
+-- then: drop function public._si_usage(uuid), public._si_upload_cap();
 ------------------------------------------------------------
