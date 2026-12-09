@@ -55,6 +55,28 @@ function cellBelowHeader(rows: string[], label: RegExp): { value: string; line: 
   return null;
 }
 
+// PDFs and printed vouchers often show the booked experience only as a
+// heading ("Pasta Making Workshop") above the fields. Take it from the lines
+// before the first "Label: value" row, only when it reads like an experience
+// (ACTIVITY_CUE) and is not a document title, a greeting or the business.
+const DOC_HEADING = /^(?:(?:booking|reservation|order|ticket|tour|activity|payment)\s+)?(?:confirmation|confirmed|receipt|invoice|voucher|e-?tickets?|summary|details)$|^(?:אישור\s+(?:הזמנה|רכישה|תשלום)|קבלה|חשבונית|שובר|כרטיס(?:ים)?)$/i;
+const ORG_NAME = /\b(?:school|studio|academy|company|co\.?|ltd|gmbh|ag|inc|llc|agency|cent(?:re|er)|club|tours|travel|group)$/i;
+const GREETING = /^(?:dear|hello|hi|thank|thanks|שלום|תודה|היי)\b/i;
+
+function nameFromHeading(ctx: SegmentContext, business?: string): { name: string; line: string } | null {
+  const rows = ctx.rows.map(r => r.replace(/\t+/g, ' ').trim()).filter(Boolean);
+  for (const row of rows.slice(0, 8)) {
+    if (/[:：]/.test(row)) break;                                   // fields start here
+    const words = row.split(/\s+/).length;
+    if (words > 10 || row.length > 80 || /[.,!?]$/.test(row)) continue;
+    if (DOC_HEADING.test(row) || GENERIC_NOUN.test(row) || GREETING.test(row) || ORG_NAME.test(row)) continue;
+    if (business && row.toLowerCase() === business.toLowerCase()) continue;
+    if (!ACTIVITY_CUE.test(row) || !plausibleName(row)) continue;
+    return { name: cleanValue(row, 120), line: row };
+  }
+  return null;
+}
+
 function capitalize(v: string): string {
   return v ? v[0].toUpperCase() + v.slice(1) : v;
 }
@@ -174,6 +196,10 @@ export function extractActivity(ctx: SegmentContext, opts: { force?: boolean } =
   if (!b.has('name')) {
     const fromSubject = nameFromSubject(ctx.subject);
     if (fromSubject) b.set('name', fromSubject, `Subject: ${ctx.subject}`);
+  }
+  if (!b.has('name')) {
+    const heading = nameFromHeading(ctx, businessName(ctx)?.name);
+    if (heading) b.set('name', heading.name, heading.line);
   }
   fillWhenWhere(b, ctx);
   fillCommonFacts(b, ctx);

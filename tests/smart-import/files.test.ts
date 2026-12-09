@@ -76,6 +76,19 @@ describe('text PDFs through the existing pipeline', () => {
     expect(cs[0].fields).toMatchObject({ name: 'Hotel Sample Riverside', checkIn: '2027-03-10', checkOut: '2027-03-17', totalPrice: '1540' });
     expect(cs[1].fields).toMatchObject({ name: 'Trattoria Esempio', date: '2027-03-12', time: '20:30', guests: '4' });
   });
+  it('an activity named only by the PDF heading gets that name (not the studio)', async () => {
+    const cs = extractBookings(await pdfText('activity-heading.pdf')).candidates;
+    expect(cs).toHaveLength(1);
+    expect(cs[0].category).toBe('activity');
+    expect(cs[0].fields).toMatchObject({ name: 'Pasta Making Workshop', date: '2027-04-02', time: '17:00', bookingReference: 'PW-2203' });
+  });
+  it('heading names: generic titles, greetings and business names are never used', () => {
+    const name = (t: string) => extractBookings(t).candidates[0]?.fields.name;
+    expect(name('BOOKING CONFIRMATION\n\nVatican Museums Guided Tour\n\nReference: VT-55120\nDate: 14 March 2027\nTime: 10:30\nParticipants: 2')).toBe('Vatican Museums Guided Tour');
+    expect(name('אישור הזמנה\n\nסיור מודרך בעיר העתיקה\n\nמספר הזמנה: JR-7781\nתאריך: 12.05.2027\nשעה: 09:30\nמשתתפים: 2')).toBe('סיור מודרך בעיר העתיקה');
+    // Only a document title and the organiser → left empty for review, not guessed.
+    expect(name('Booking confirmation\nAlpine Snow School\nDear Guest,\nReference: SS-1\nDate: 21 Jan 2027\nStart: 09:00\nParticipants: 2 adults')).toBeFalsy();
+  });
   it('one Hebrew booking over two pages stays one booking, with the payment from page 2', async () => {
     const r = await readPdf(await pdfjs(), bytes('hotel-hebrew-2-pages.pdf'));
     expect(r.pages).toHaveLength(2);

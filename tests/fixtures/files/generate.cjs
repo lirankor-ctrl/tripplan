@@ -78,6 +78,14 @@ const AMENDED = doc(`
 `);
 
 // Phone-sized screenshots.
+// Activity voucher whose name is only the big heading (no "Activity:" label).
+const ACTIVITY_HEADING = doc(`
+  <div class="brand">Example Cooking Studio</div>
+  <h1 style="font-size:26px">Pasta Making Workshop</h1>
+  ${rows([['Order number:', 'PW-2203'], ['Date:', 'Friday, 2 April 2027'], ['Start:', '17:00'], ['End:', '20:00'], ['Guests:', '2 adults'], ['Meeting point:', 'Via Esempio 5, Rome, Italy'], ['Total:', 'EUR 150.00']])}
+  <p>Aprons and ingredients are included.</p>
+`);
+
 const SHOT_RESTAURANT = doc(`<div class="card">${RESTAURANT.replace(/<div class="hdr">[\s\S]*?<\/div>/, '')}</div>`);
 const SHOT_FLIGHT = doc(`<div class="card">
   <div class="brand">Example Air</div><h1>Your trip is booked</h1>
@@ -104,6 +112,7 @@ const SHOT_HOTEL_HE = doc(`<div class="card">
   await pdf('two-bookings.pdf', MULTI);
   await pdf('hotel-hebrew-2-pages.pdf', HOTEL_HE);
   await pdf('restaurant-amended.pdf', AMENDED);
+  await pdf('activity-heading.pdf', ACTIVITY_HEADING);
   await shot('restaurant-screenshot.png', SHOT_RESTAURANT);
   await shot('flight-screenshot.png', SHOT_FLIGHT);
   await shot('hotel-hebrew.png', SHOT_HOTEL_HE);
