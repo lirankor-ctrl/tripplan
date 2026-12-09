@@ -70,21 +70,26 @@ export function missingRequired(category: BookingCategory, fields: Fields): stri
 export interface CommitPayload {
   client_request_id: string;
   preferred_trip_id: string | null;
-  sources: Array<{ ref: string; kind: 'text'; description: string; sha256: string; raw_text: string }>;
+  sources: Array<{ ref: string; kind: 'text' | 'pdf' | 'image'; description: string; sha256: string; raw_text: string; extraction?: Record<string, unknown> }>;
   items: Array<Record<string, unknown>>;
 }
 
 export function buildCommitPayload(args: {
   requestId: string;
   preferredTripId?: string;
-  source: { sha256: string; rawText: string; description: string };
+  // kind pdf / image: the file was reserved and stored first (sha256 of its bytes).
+  source: { sha256: string; rawText: string; description: string; kind?: 'text' | 'pdf' | 'image'; extraction?: Record<string, unknown> };
   analyzed: AnalyzedCandidate[];
 }): CommitPayload {
   const { analyzed } = args;
   return {
     client_request_id: args.requestId,
     preferred_trip_id: args.preferredTripId ?? null,
-    sources: [{ ref: 's1', kind: 'text', description: args.source.description.slice(0, 200), sha256: args.source.sha256, raw_text: args.source.rawText }],
+    sources: [{
+      ref: 's1', kind: args.source.kind ?? 'text', description: args.source.description.slice(0, 200),
+      sha256: args.source.sha256, raw_text: args.source.rawText,
+      ...(args.source.extraction ? { extraction: args.source.extraction } : {}),
+    }],
     items: analyzed.map((a, position) => {
       const payload = bookingFor(a.category, a.fields, { priceIncludedWith: a.priceIncludedWith, details: a.details });
       const identical = a.duplicate?.kind === 'identical';
@@ -95,6 +100,7 @@ export function buildCommitPayload(args: {
         suggestedTrip: a.trip.suggestedTrip, candidateTripIds: a.trip.candidateTripIds,
         duplicate: a.duplicate,
         details: a.details,
+        ...(a.ocr ? { ocr: a.ocr } : {}),
       };
       return {
         source_ref: 's1',

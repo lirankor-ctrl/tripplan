@@ -10,6 +10,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { Modal } from '@/components/ui/Modal';
 import { ReviewCard } from './ReviewCard';
 import { SourceViewer } from './SourceViewer';
+import { removeObjects } from '@/lib/smart-import/files/storage';
 import { IMPORT_STATUS } from './labels';
 import { CheckCircle2, ChevronRight, Clock, Trash2, Undo2 } from 'lucide-react';
 
@@ -53,7 +54,9 @@ export function ImportDetail({ importId }: { importId: string }) {
   const removeSource = async (id: string) => {
     try {
       const r = await deleteSource(id);
-      if (r.status === 'in_use') setError('המקור משמש הזמנות שנשמרו. בטלו את הייבוא קודם כדי למחוק אותו.');
+      if (r.status === 'in_use') setError('המקור עדיין משמש הזמנה, מסמך או ייבוא אחר שלא בוטל — לכן הוא לא נמחק.');
+      // The row is gone; remove the stored file too (own folder only).
+      if (r.status === 'deleted' && r.storage_path) await removeObjects([r.storage_path]);
       await reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -121,7 +124,7 @@ export function ImportDetail({ importId }: { importId: string }) {
             <Card key={s.id}>
               <CardBody className="flex items-center justify-between gap-2 py-3">
                 <button type="button" className="min-w-0 text-right text-sm text-indigo-600 hover:underline truncate" dir="auto" onClick={() => setSourceId(s.id)}>
-                  {s.description || 'טקסט מודבק'}
+                  {s.kind === 'pdf' ? '📄 ' : s.kind === 'image' ? '🖼️ ' : ''}{s.description || 'טקסט מודבק'}
                 </button>
                 {reverted && (
                   <Button variant="ghost" size="sm" onClick={() => removeSource(s.id)}><Trash2 className="w-4 h-4" />מחק מקור</Button>

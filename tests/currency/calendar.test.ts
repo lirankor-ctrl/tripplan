@@ -40,3 +40,17 @@ describe('car rental on the calendar', () => {
     expect(buildDayTimeline('2027-01-22', [RENTAL], [], [], [])).toEqual([]);
   });
 });
+
+describe('calendar range', () => {
+  it('includes a car return after the last departure (and other later entries)', async () => {
+    const { calendarRange } = await import('@/lib/calendar');
+    const flight: Flight = { ...RENTAL, id: 'f9', transportType: 'flight', airline: 'X', departureAirport: 'ZRH', arrivalAirport: 'TLV', departureDate: '2027-01-25', details: undefined };
+    const items = buildCalendarEvents([flight, RENTAL], [], [], []);
+    const r = calendarRange(items)!;
+    const { format } = await import('date-fns');
+    expect(format(r.start, 'yyyy-MM-dd')).toBe('2027-01-19');
+    // The return (26th) is after the last departure (25th) and still shown.
+    expect(format(r.end, 'yyyy-MM-dd')).toBe('2027-01-26');
+    expect(items.some(i => i.id.endsWith('_return') && i.date === '2027-01-26')).toBe(true);
+  });
+});

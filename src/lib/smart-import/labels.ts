@@ -68,6 +68,15 @@ function looksLikeLabel(v: string): boolean {
   return Object.values(L).some(re => re.test(v)) && v.length < 25 && !/\d/.test(v);
 }
 
+// Nothing but a label: "Return:", "Check-out" — not "מלון הדגמה" (a hotel
+// name that happens to start with the word "hotel").
+function isBareLabel(v: string): boolean {
+  return Object.values(L).some(re => {
+    const m = re.exec(v);
+    return !!m && m.index === 0 && v.slice(m[0].length).replace(/[\s:：.\-–]/g, '') === '';
+  });
+}
+
 // Separator between a label and its value: ':' / tab (table cell) / " - ".
 // A glued dash ("hotel-teaser", "car-img") is part of a word, not a separator.
 const SEPARATOR = /^(?:\s*[:：]|\t|\s+[-–]\s)/;
@@ -82,7 +91,10 @@ export function findLabeled(lines: string[], label: RegExp, opts: { allowNoColon
     if (!hasColon && /^[\w'-]/.test(rest)) continue; // the label is only the start of a word
     // A table row holds one value per cell: stop at the next cell.
     rest = rest.replace(/^(?:\s*[:：]\s*|\t|\s+[-–]\s+|\s+)/, '').split('\t')[0].trim();
-    if (rest && (hasColon || opts.allowNoColon) && !looksLikeLabel(rest)) {
+    // After an explicit colon only a bare label ("Return:", "Check-out")
+    // counts as "no value" — "שם המלון: מלון הדגמה" is a value.
+    const labelOnly = hasColon ? isBareLabel(rest) || (looksLikeLabel(rest) && /[:：]$/.test(rest)) : looksLikeLabel(rest);
+    if (rest && (hasColon || opts.allowNoColon) && !labelOnly) {
       return { value: rest, line, index: i };
     }
     // Label alone on its line (or followed only by ':') → value on next line.

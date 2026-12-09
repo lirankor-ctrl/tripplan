@@ -159,19 +159,35 @@ export function linesAfter(lines: string[], index: number, count: number): strin
 // ---------- Generic facts shared by every category ----------
 
 const GENERIC_SENDER = /^(?:no-?reply|do-?not-?reply|notifications?|info|support|bookings?|reservations?|tickets?|team|customer (?:service|care)|mailer|admin)$/i;
-const SIGN_OFF = /^(?:kind regards|best regards|warm regards|regards|best wishes|sincerely|yours sincerely|see you soon|thank you|thanks|cheers|בברכה|תודה|להתראות)\b[^\n]{0,20}$/i;
+// A closing line only ("Kind regards," / "Thanks,"), never an opening like
+// "Thanks for booking!" — the line after that is content, not a signature.
+const SIGN_OFF = /^(?:(?:kind|best|warm|warmest)? ?regards|best wishes|(?:yours )?sincerely|see you soon|cheers|many thanks|thank you|thanks|בברכה|בברכה חמה|תודה רבה|תודה|להתראות)\s*[,.!]?$/i;
+
+// Words that name a field or a payment line, never a business or an event.
+const FIELD_WORD = /^(?:deposit|prepayment|pre-?paid|balance|total|subtotal|amount|price|payment|paid|charge|fee|tax|vat|guests?|people|persons?|adults?|children|party size|date|time|day|reservation|booking|confirmation|order|reference|number|details|summary|status|confirmed|cancellation|notes?|address|location|venue|meeting point|participants?|tickets?|מקדמה|יתרה|סה["״]?כ|סכום|מחיר|תשלום|שולם|סועדים|אורחים|תאריך|שעה|הזמנה|אישור|מספר הזמנה|פרטים|סטטוס|כתובת|מיקום|משתתפים|כרטיסים)(?:\s+(?:paid|due|required|payment|amount|number|details|info|policy|ששולמה|לתשלום))?$/i;
+
+// Could this text be the name of a restaurant / activity / business?
+export function plausibleName(v: string | undefined | null): boolean {
+  const t = (v ?? '').trim();
+  if (t.length < 2 || t.length > 100) return false;
+  if (FIELD_WORD.test(t.replace(/[.,:!]+$/, ''))) return false;
+  if (/[:：]/.test(t) || /^\d/.test(t)) return false;                       // "Deposit: €50", "4 - deposit"
+  if (/[₪$€£¥]|\b(?:EUR|USD|GBP|ILS|CHF)\b/.test(t)) return false;           // an amount
+  if (/\b(?:deposit|prepayment|balance|payment|total)\b|מקדמה|תשלום/i.test(t) && t.split(/\s+/).length <= 3) return false;
+  return /\p{L}/u.test(t);
+}
 
 // The business that sent the confirmation: the sender's display name (when
 // it's a name, not "noreply"), else the name under the sign-off.
 export function businessName(ctx: SegmentContext): { name: string; evidence: string } | null {
   const sender = ctx.sender?.name?.trim();
-  if (sender && sender.length >= 3 && !GENERIC_SENDER.test(sender) && !/@/.test(sender)) {
+  if (sender && sender.length >= 3 && !GENERIC_SENDER.test(sender) && !/@/.test(sender) && plausibleName(sender)) {
     return { name: sender.slice(0, 100), evidence: `From: ${sender}` };
   }
   for (let i = 0; i < ctx.rows.length - 1; i++) {
-    if (!SIGN_OFF.test(ctx.rows[i])) continue;
+    if (!SIGN_OFF.test(ctx.rows[i].trim())) continue;
     const next = ctx.rows[i + 1]?.trim();
-    if (next && next.length >= 3 && next.length <= 60 && !/\d{3,}|@|https?:/i.test(next)) {
+    if (next && next.length >= 3 && next.length <= 60 && !/\d{3,}|@|https?:/i.test(next) && plausibleName(next)) {
       return { name: next.replace(/[.,]$/, ''), evidence: `${ctx.rows[i]} ${next}` };
     }
   }

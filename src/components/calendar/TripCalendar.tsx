@@ -1,10 +1,10 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { Flight, Hotel, Restaurant, Event, CalendarEvent } from '@/lib/types';
-import { buildCalendarEvents } from '@/lib/calendar';
+import { buildCalendarEvents, calendarRange } from '@/lib/calendar';
 import { CATEGORY_COLORS } from '@/lib/utils';
 import {
-  format, parseISO, eachDayOfInterval, isValid, isToday,
+  format, eachDayOfInterval, isToday,
   getDay, subDays, addDays,
 } from 'date-fns';
 import { he } from 'date-fns/locale';
@@ -37,22 +37,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   event: 'פעילות',
   note: 'הערות',
 };
-
-function getFlightDateRange(flights: Flight[]): { start: Date; end: Date } | null {
-  const dates = flights
-    .map(f => f.departureDate)
-    .filter(Boolean)
-    .map(d => parseISO(d))
-    .filter(isValid);
-
-  if (dates.length === 0) return null;
-
-  const timestamps = dates.map(d => d.getTime());
-  return {
-    start: new Date(Math.min(...timestamps)),
-    end: new Date(Math.max(...timestamps)),
-  };
-}
 
 type GridDay = { day: Date; inRange: boolean };
 
@@ -109,7 +93,7 @@ export function TripCalendar({ flights, hotels, restaurants, events, printMode }
     [flights, hotels, restaurants, events],
   );
 
-  const dateRange = useMemo(() => getFlightDateRange(flights), [flights]);
+  const dateRange = useMemo(() => calendarRange(calendarEvents), [calendarEvents]);
 
   const gridDays = useMemo(
     () => (dateRange ? buildWeeklyGrid(dateRange.start, dateRange.end) : []),
@@ -139,9 +123,9 @@ export function TripCalendar({ flights, hotels, restaurants, events, printMode }
         <div className="w-14 h-14 bg-blue-50 rounded-2xl flex items-center justify-center mb-4">
           <Plane className="w-7 h-7 text-blue-400" />
         </div>
-        <p className="text-gray-700 font-semibold mb-1">אין טיסות או העברות עדיין</p>
+        <p className="text-gray-700 font-semibold mb-1">אין עדיין הזמנות עם תאריך</p>
         <p className="text-sm text-gray-400 max-w-xs">
-          כדי להציג את לוח השנה, הוסף קודם לפחות נסיעה אחת עם תאריך
+          כדי להציג את לוח השנה, הוסיפו הזמנה עם תאריך — טיסה, מלון, מסעדה או פעילות
         </p>
       </div>
     );

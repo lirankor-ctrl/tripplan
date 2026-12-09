@@ -20,6 +20,8 @@ const MESSAGES: Record<IssueCode, (label: string) => string> = {
   update: () => 'ההזמנה כבר קיימת עם פרטים שונים — יש לאשר עדכון',
   cancellation: () => 'זוהתה הודעת ביטול — שום דבר לא ישתנה ללא אישורך',
   modification: () => 'זהו עדכון להזמנה קיימת — שום דבר לא ישתנה ללא אישורך',
+  ocr_uncertain: l => `${l}: נקרא מתמונה בוודאות נמוכה — יש לוודא מול המקור`,
+  ocr_low_quality: () => 'הטקסט זוהה מתמונה או מסריקה באיכות נמוכה — יש לבדוק את כל הפרטים לפני שמירה',
 };
 
 export function issueMessage(code: IssueCode, label = ''): string {

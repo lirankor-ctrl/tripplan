@@ -119,3 +119,12 @@ export function buildCalendarEvents(
     return (a.time || '').localeCompare(b.time || '');
   });
 }
+
+// Days the calendar shows: from the first to the last dated entry of any
+// kind — a car return, hotel check-out or dinner after the last departure
+// must not fall outside the grid.
+export function calendarRange(items: CalendarEvent[]): { start: Date; end: Date } | null {
+  const times = items.map(e => parseISO(e.date)).filter(isValid).map(d => d.getTime());
+  if (!times.length) return null;
+  return { start: new Date(Math.min(...times)), end: new Date(Math.max(...times)) };
+}

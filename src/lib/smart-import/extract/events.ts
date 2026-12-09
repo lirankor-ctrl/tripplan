@@ -3,7 +3,7 @@
 import type { ActivityType } from '../../types';
 import type { Candidate } from '../types';
 import { L, cleanValue, findLabeled, findReference } from '../labels';
-import { CandidateBuilder, applyPayment, businessName, cancellationNote, dateIn, datesIn, exclusionsIn, providerOf, timeIn, type SegmentContext } from './common';
+import { CandidateBuilder, applyPayment, businessName, plausibleName, cancellationNote, dateIn, datesIn, exclusionsIn, providerOf, timeIn, type SegmentContext } from './common';
 import { findAllLabeled } from '../labels';
 
 export const RESTAURANT_CUE = /\brestaurant\b|table for|party of|\bdiners?\b|dinner|lunch|brunch|opentable|thefork|\bresy\b|\btable\b|\bmenu\b|\bbistro\b|brasserie|trattoria|osteria|taverna|\bgrill\b|steakhouse|pizzeria|\bcaf[eé]\b|eatery|gastro(?:pub|nomy)?\b|מסעדה|שולחן|סועדים|ארוחת|ביסטרו/i;
@@ -27,6 +27,33 @@ const YOUR_X_CONFIRMED = /\byour\s+([A-Za-z][A-Za-z' -]{2,60}?)\s+(?:is|are|has 
 const GENERIC_NOUN = /^(?:(?:existing|new|updated|online)\s+)?(?:booking|reservation|order|tickets?|table|payment|request|purchase|place|seat|spot|rail tickets?|train tickets?)$/i;
 // Subject → name: "Private ski lesson confirmation SS-270121" → "Private ski lesson".
 const SUBJECT_NOISE = /\b(?:booking|reservation|order|ticket|tickets)?\s*(?:confirmation|confirmed|receipt|details|voucher|e-?ticket)\b|\byour\b|\b(?:re|fwd?):\s*|#?\b[A-Z]{0,4}-?\d[\w-]{3,}\b|[:–—|-]\s*$/gi;
+
+// Name from a label ("Restaurant: X"), the cell under a "Restaurant" table
+// header, or a sentence pattern — whichever first gives a plausible name
+// (never "Deposit", "4 - deposit required", "Reservation number: …").
+function setName(b: CandidateBuilder, ctx: SegmentContext, label: RegExp, patterns: RegExp[], max: number): void {
+  const named = findLabeled(ctx.lines, label);
+  if (named && plausibleName(cleanValue(named.value, max))) { b.set('name', cleanValue(named.value, max), named.line); return; }
+  const below = cellBelowHeader(ctx.rows, label);
+  if (below && plausibleName(below.value)) { b.set('name', cleanValue(below.value, max), below.line); return; }
+  for (const re of patterns) {
+    const m = re.exec(ctx.text);
+    if (m && plausibleName(cleanValue(m[1], max))) { b.set('name', cleanValue(m[1], max), m[0]); return; }
+  }
+}
+
+// "Restaurant	Deposit" / "Chalet Example	€50" → "Chalet Example".
+function cellBelowHeader(rows: string[], label: RegExp): { value: string; line: string } | null {
+  for (let i = 0; i < rows.length - 1; i++) {
+    const cells = rows[i].split('\t').map(c => c.trim());
+    if (cells.length < 2) continue;
+    const col = cells.findIndex(c => label.test(c) && c.replace(label, '').trim() === '');
+    if (col < 0) continue;
+    const value = rows[i + 1].split('\t')[col]?.trim();
+    if (value) return { value, line: `${rows[i]} / ${rows[i + 1]}` };
+  }
+  return null;
+}
 
 function capitalize(v: string): string {
   return v ? v[0].toUpperCase() + v.slice(1) : v;
@@ -116,12 +143,7 @@ function fillWhenWhere(b: CandidateBuilder, ctx: SegmentContext): void {
 export function extractRestaurant(ctx: SegmentContext): Candidate[] {
   if (!RESTAURANT_CUE.test(ctx.text)) return [];
   const b = new CandidateBuilder(ctx, 'restaurant', true);
-  const named = findLabeled(ctx.lines, L.restaurant);
-  if (named) b.set('name', cleanValue(named.value, 100), named.line);
-  else for (const re of RESTAURANT_NAME) {
-    const m = re.exec(ctx.text);
-    if (m) { b.set('name', cleanValue(m[1], 100), m[0]); break; }
-  }
+  setName(b, ctx, L.restaurant, RESTAURANT_NAME, 100);
   const business = businessName(ctx);
   // The restaurant itself usually sends the confirmation.
   if (!b.has('name') && business && !providerOf(ctx, ['restaurant'])) b.set('name', business.name, business.evidence);
@@ -143,16 +165,11 @@ export function extractRestaurant(ctx: SegmentContext): Candidate[] {
 export function extractActivity(ctx: SegmentContext, opts: { force?: boolean } = {}): Candidate[] {
   if (!opts.force && !ACTIVITY_CUE.test(ctx.text)) return [];
   const b = new CandidateBuilder(ctx, 'activity', true);
-  const named = findLabeled(ctx.lines, L.activity);
-  if (named) b.set('name', cleanValue(named.value, 120), named.line);
-  else for (const re of ACTIVITY_NAME) {
-    const m = re.exec(ctx.text);
-    if (m) { b.set('name', cleanValue(m[1], 120), m[0]); break; }
-  }
+  setName(b, ctx, L.activity, ACTIVITY_NAME, 120);
   if (!b.has('name')) {
     const m = YOUR_X_CONFIRMED.exec(ctx.text);
     const thing = m ? cleanValue(m[1], 120) : '';
-    if (thing && !GENERIC_NOUN.test(thing)) b.set('name', capitalize(thing), m![0]);
+    if (thing && !GENERIC_NOUN.test(thing) && plausibleName(thing)) b.set('name', capitalize(thing), m![0]);
   }
   if (!b.has('name')) {
     const fromSubject = nameFromSubject(ctx.subject);

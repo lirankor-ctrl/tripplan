@@ -22,7 +22,9 @@ export type IssueCode =
   | 'possible_duplicate'
   | 'update'             // same booking already exists with different details
   | 'cancellation'       // a cancellation notice — never applied automatically
-  | 'modification';      // an amended booking — applied only after approval
+  | 'modification'       // an amended booking — applied only after approval
+  | 'ocr_uncertain'      // read from an image / scan with low confidence
+  | 'ocr_low_quality';   // the whole image / scan was hard to read
 
 export interface Issue {
   field?: string;
@@ -53,6 +55,8 @@ export interface Candidate {
   // Structured facts that are not single editable values (cancellation
   // tiers, inclusions, offered extras, ancillaries). Saved into details.
   details?: Record<string, unknown>;
+  // Text came from OCR (image / scanned PDF): average confidence 0–100.
+  ocr?: { confidence: number };
 }
 
 export interface ExtractionResult {

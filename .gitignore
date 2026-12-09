@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# PDF / OCR runtime copied from node_modules (scripts/copy-vendor-assets.mjs)
+/public/vendor/

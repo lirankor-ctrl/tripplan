@@ -23,6 +23,10 @@ const ERRORS: Record<string, string> = {
   booking_not_found: 'ההזמנה הקיימת לא נמצאה (ייתכן שנמחקה).',
   invalid_date: 'אחד התאריכים אינו תקין.',
   not_authenticated: 'יש להתחבר כדי להשתמש בייבוא חכם.',
+  file_too_large: 'הקובץ גדול מדי (עד 10MB).',
+  unsupported_file_type: 'סוג הקובץ אינו נתמך.',
+  source_not_reserved: 'שמירת הקובץ המקורי לא הושלמה. נסו שוב.',
+  invalid_file: 'הקובץ אינו תקין.',
 };
 
 export class SmartImportError extends Error {}
@@ -30,20 +34,20 @@ export class SmartImportError extends Error {}
 function toError(err: unknown): SmartImportError {
   const e = err as { code?: string; message?: string } | null;
   if (e?.code === 'PGRST202' || e?.code === '42883' || e?.code === 'PGRST205') {
-    return new SmartImportError('מסד הנתונים אינו מעודכן. יש להריץ את קובץ ההגירה supabase/migrations/2026_12_08_smart_import.sql.');
+    return new SmartImportError('מסד הנתונים אינו מעודכן. יש להריץ את קובץ ההגירה supabase/migrations/2026_12_08_smart_import.sql ו-2026_12_09_smart_import_files.sql.');
   }
   const msg = e?.message ?? '';
   const key = Object.keys(ERRORS).find(k => msg.includes(k));
   return new SmartImportError(key ? ERRORS[key] : `שגיאה בייבוא: ${msg || 'לא ידועה'}`);
 }
 
-function client() {
+export function client() {
   const supabase = getSupabaseBrowser();
   if (!supabase) throw new SmartImportError('ייבוא חכם דורש חיבור לחשבון.');
   return supabase;
 }
 
-async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+export async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await client().rpc(fn, args);
   if (error) throw toError(error);
   return data as T;
@@ -93,7 +97,7 @@ export const revertImport = (importId: string, force = false) =>
   rpc<RevertResult>('smart_import_revert', { p_import_id: importId, p_force: force });
 
 export const deleteSource = (sourceId: string) =>
-  rpc<{ status: 'in_use' | 'deleted' }>('smart_import_delete_source', { p_source_id: sourceId });
+  rpc<{ status: 'in_use' | 'deleted'; storage_path?: string | null }>('smart_import_delete_source', { p_source_id: sourceId });
 
 // ---------- Loaders (RLS: own rows only) ----------
 

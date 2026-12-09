@@ -7,6 +7,7 @@ import { formatDate, getTripDefaultDate, sortByDateTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
 import { BookingInfo } from '@/components/ui/BookingInfo';
+import { SourceViewer } from '@/components/smart-import/SourceViewer';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
@@ -15,6 +16,7 @@ import { Plus, UtensilsCrossed, Pencil, Trash2, MapPin, Clock, ExternalLink } fr
 
 export default function RestaurantsPage() {
   const { id } = useParams<{ id: string }>();
+  const [sourceId, setSourceId] = useState<string | null>(null);
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -138,7 +140,7 @@ export default function RestaurantsPage() {
                   )}
                 </div>
                 {r.notes && <p className="text-sm text-gray-500 bg-gray-50 rounded-lg px-3 py-2 mt-3">{r.notes}</p>}
-                <BookingInfo item={r} price={r.price} />
+                <BookingInfo item={r} price={r.price} onShowSource={r.importSourceId ? () => setSourceId(r.importSourceId!) : undefined} />
               </CardBody>
             </Card>
           ))}
@@ -160,6 +162,7 @@ export default function RestaurantsPage() {
           </div>
         </div>
       </Modal>
+      <SourceViewer sourceId={sourceId} onClose={() => setSourceId(null)} />
     </div>
   );
 }

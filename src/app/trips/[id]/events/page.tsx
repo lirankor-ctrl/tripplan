@@ -7,6 +7,7 @@ import { formatDate, getTripDefaultDate, sortByDateTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
 import { BookingInfo } from '@/components/ui/BookingInfo';
+import { SourceViewer } from '@/components/smart-import/SourceViewer';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
@@ -16,6 +17,7 @@ import { activityTypeIcon, activityTypeLabel } from '@/lib/activityTypes';
 
 export default function EventsPage() {
   const { id } = useParams<{ id: string }>();
+  const [sourceId, setSourceId] = useState<string | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -145,7 +147,7 @@ export default function EventsPage() {
                   )}
                 </div>
                 {evt.notes && <p className="text-sm text-gray-500 bg-gray-50 rounded-lg px-3 py-2 mt-3">{evt.notes}</p>}
-                <BookingInfo item={evt} price={evt.price} />
+                <BookingInfo item={evt} price={evt.price} onShowSource={evt.importSourceId ? () => setSourceId(evt.importSourceId!) : undefined} />
               </CardBody>
             </Card>
             );
@@ -168,6 +170,7 @@ export default function EventsPage() {
           </div>
         </div>
       </Modal>
+      <SourceViewer sourceId={sourceId} onClose={() => setSourceId(null)} />
     </div>
   );
 }
