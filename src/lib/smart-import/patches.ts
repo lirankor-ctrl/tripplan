@@ -25,9 +25,12 @@ export function buildUpdatePatch(
     // Hotels store check-in/out in arrival_date/departure_date too, so one map fits all tables.
     if (incoming[col] !== undefined) patch[col] = incoming[col];
   }
+  // The newer confirmation's details (payment, cancellation tiers, room,
+  // contacts…) replace the same keys; anything else already stored is kept.
   const incomingDetails = incoming.details as BookingDetails | undefined;
-  if (diffs.some(d => d.field === 'price') && incomingDetails?.payment) {
-    patch.details = { ...(existingDetails ?? {}), payment: incomingDetails.payment };
+  if (diffs.length && incomingDetails) {
+    const defined = Object.fromEntries(Object.entries(incomingDetails).filter(([, v]) => v !== undefined && v !== null));
+    if (Object.keys(defined).length) patch.details = { ...(existingDetails ?? {}), ...defined };
   }
   return patch;
 }

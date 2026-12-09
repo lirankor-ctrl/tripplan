@@ -27,3 +27,28 @@ describe('update / cancel patches', () => {
     });
   });
 });
+
+describe('hotel imported before the visitor\'s-tax fix', () => {
+  it('re-importing the confirmation offers an update to the full expected cost, keeping user data', async () => {
+    const { analyzeCandidates } = await import('@/lib/smart-import/analyze');
+    const { extractBookings } = await import('@/lib/smart-import/extract');
+    const { bookingFor } = await import('@/lib/smart-import/stored');
+    const G = await import('../fixtures/gmail');
+    const trip = { id: 't', name: 'סקי', destination: '', startDate: '2027-01-18', endDate: '2027-01-28', createdAt: '', updatedAt: '' };
+    const stale = {
+      id: 'old', tripId: 't', hotelName: 'alpenglow hotel', city: '', arrivalDate: '2027-01-19', departureDate: '2027-01-25',
+      price: '€11160', bookingReference: 'TST4K2Q9Z7HB', details: { roomType: 'my note', payment: { total: 11160, currency: '€' } },
+    };
+    const [a] = analyzeCandidates({
+      extraction: extractBookings(G.GMAIL_SEEKDA_HOTEL), trips: [trip], preferredTripId: 't',
+      existingByTrip: { t: { flights: [], hotels: [stale], restaurants: [], events: [] } },
+    });
+    expect(a.duplicate?.kind).toBe('changed');
+    expect(a.autoSave).toBe(false);
+    const p = bookingFor(a.category, a.fields, { details: a.details });
+    const patch = buildUpdatePatch(a.duplicate!.diffs, p.booking, stale.details);
+    expect(patch.price).toBe('€11208');
+    expect(patch.details).toMatchObject({ payment: { total: 11160, extras: [{ label: "Visitor's Tax", amount: 48 }] }, nights: 6 });
+    expect((patch.details as { cancellationTiers: unknown[] }).cancellationTiers).toHaveLength(3);
+  });
+});

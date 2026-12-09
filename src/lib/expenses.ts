@@ -36,7 +36,25 @@ export function detectCurrency(text: string): string | null {
   }
   for (const [re, sym] of CURRENCY_ALIASES) if (re.test(text)) return sym;
   const iso = OTHER_ISO.exec(text.toUpperCase());
-  return iso ? iso[1] : null;
+  if (iso) return iso[1];
+  // Any other ISO 4217 code, in capitals and next to the number ("LKR 5000", "5000 LKR").
+  for (const m of text.matchAll(/(?:^|[^A-Za-z])([A-Z]{3}) ?\d|\d ?([A-Z]{3})(?![A-Za-z])/g)) {
+    const code = m[1] ?? m[2];
+    if (isoCurrencies().has(code)) return code;
+  }
+  return null;
+}
+
+let ISO_SET: Set<string> | null = null;
+function isoCurrencies(): Set<string> {
+  if (!ISO_SET) {
+    try {
+      ISO_SET = new Set((Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('currency'));
+    } catch {
+      ISO_SET = new Set();
+    }
+  }
+  return ISO_SET;
 }
 
 export function parsePrice(raw: string | undefined | null): ParsedPrice {

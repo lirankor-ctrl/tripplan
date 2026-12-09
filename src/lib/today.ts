@@ -35,6 +35,19 @@ export function buildDayTimeline(
   const items: TimelineItem[] = [];
 
   flights.forEach(f => {
+    // Car rentals: pickup and return, each on its own day, named by company.
+    if (f.details?.car) {
+      const company = f.airline || 'רכב';
+      if (f.departureDate === dateStr) {
+        items.push({ id: `${f.id}_pickup`, time: f.departureTime || undefined, category: 'flight', transportType: 'car',
+          title: mark(`${company} – איסוף רכב`, f), subtitle: f.departureAirport || undefined });
+      }
+      if (f.arrivalDate === dateStr) {
+        items.push({ id: `${f.id}_return`, time: f.arrivalTime || undefined, category: 'flight', transportType: 'car',
+          title: mark(`${company} – החזרת רכב`, f), subtitle: f.arrivalAirport || undefined });
+      }
+      return;
+    }
     if (f.departureDate !== dateStr) return;
     items.push({
       id: `${f.id}_dep`,
