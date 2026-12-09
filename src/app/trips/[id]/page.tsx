@@ -13,7 +13,7 @@ import Link from 'next/link';
 import {
   Map as MapIcon, Hotel, UtensilsCrossed, Music, Package,
   Calendar, Camera, FileText, Printer, MapPin,
-  CalendarDays, ChevronLeft, Files, Receipt, Sun,
+  CalendarDays, ChevronLeft, Files, Receipt, Sun, Sparkles,
 } from 'lucide-react';
 
 // Order mirrors navItems in TripSidebar.tsx (same source-of-truth ordering).
@@ -25,6 +25,7 @@ const sections = [
   { href: 'restaurants', label: 'מסעדות', icon: UtensilsCrossed, colorClass: 'bg-green-50 text-green-600', description: 'הזמנות ומסעדות' },
   { href: 'events', label: 'פעילות והופעות', icon: Music, colorClass: 'bg-orange-50 text-orange-600', description: 'כרטיסים ופעילות' },
   { href: 'documents', label: 'מסמכים', icon: Files, colorClass: 'bg-cyan-50 text-cyan-600', description: 'דרכון, ביטוח, כרטיסים' },
+  { href: 'import', label: 'ייבוא חכם', icon: Sparkles, colorClass: 'bg-violet-50 text-violet-600', description: 'הדביקו מייל הזמנה והפרטים יתמלאו' },
   { href: 'expenses', label: 'הוצאות', icon: Receipt, colorClass: 'bg-rose-50 text-rose-600', description: 'סיכום הוצאות הטיול' },
   { href: 'packing', label: 'רשימת אריזה', icon: Package, colorClass: 'bg-yellow-50 text-yellow-600', description: 'מה לארוז' },
   { href: 'photos', label: 'אלבום תמונות', icon: Camera, colorClass: 'bg-pink-50 text-pink-600', description: 'תמונות מהטיול' },

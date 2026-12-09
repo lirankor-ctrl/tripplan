@@ -25,6 +25,7 @@ export function EventForm({ tripId, initialData, tripDefaultDate, onSubmit, onCa
     location: initialData?.location || '',
     notes: initialData?.notes || '',
     imageUrl: initialData?.imageUrl || '',
+    price: initialData?.price || '',
     // Legacy activities (no activityType in storage) show 'concert' (הופעה)
     // pre-selected here, matching how they already render everywhere else.
     activityType: initialData?.activityType ?? 'concert',
@@ -68,6 +69,7 @@ export function EventForm({ tripId, initialData, tripDefaultDate, onSubmit, onCa
         <Input label="שעה" type="time" value={form.time} onChange={e => set('time', e.target.value)} />
       </div>
       <Input label="מיקום / כתובת" placeholder="כתובת או קישור Google Maps" value={form.location || ''} onChange={e => set('location', e.target.value)} />
+      <Input label="מחיר (אופציונלי)" placeholder="למשל: €80" value={form.price || ''} onChange={e => set('price', e.target.value)} />
       <ImageUploader label="תמונה" value={form.imageUrl || ''} onChange={v => set('imageUrl', v)} />
       <Textarea label="הערות" placeholder="מידע נוסף, פרטי כרטיסים..." value={form.notes || ''} onChange={e => set('notes', e.target.value)} rows={3} />
 

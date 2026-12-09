@@ -28,6 +28,7 @@ const FIELD_LABELS: Record<TransportType, { carrier: string; from: string; to: s
   train: { carrier: 'חברת רכבת', from: 'תחנת מוצא', to: 'תחנת יעד', carrierPlaceholder: 'למשל: רכבת ישראל, SNCF', fromPlaceholder: 'למשל: תל אביב מרכז', toPlaceholder: 'למשל: ירושלים' },
   bus: { carrier: 'חברת אוטובוס', from: 'תחנת יציאה', to: 'תחנת הגעה', carrierPlaceholder: 'למשל: אגד, FlixBus', fromPlaceholder: 'תחנה מרכזית', toPlaceholder: 'תחנה מרכזית' },
   car: { carrier: 'חברת השכרה / רכב', from: 'מקור', to: 'יעד', carrierPlaceholder: 'למשל: Hertz, רכב פרטי', fromPlaceholder: 'מאיפה יוצאים', toPlaceholder: 'לאן מגיעים' },
+  ferry: { carrier: 'חברת מעבורות', from: 'נמל יציאה', to: 'נמל הגעה', carrierPlaceholder: 'למשל: Blue Star Ferries', fromPlaceholder: 'למשל: פיראוס', toPlaceholder: 'למשל: סנטוריני' },
   other: { carrier: 'מוביל', from: 'מקור', to: 'יעד', carrierPlaceholder: 'שם החברה (אופציונלי)', fromPlaceholder: 'מאיפה', toPlaceholder: 'לאן' },
 };
 

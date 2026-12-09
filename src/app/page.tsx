@@ -10,9 +10,12 @@ import { Button } from '@/components/ui/Button';
 import { BackupRestore } from '@/components/BackupRestore';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { MigrateLocalDataBanner } from '@/components/auth/MigrateLocalDataBanner';
-import { Plus, Globe, Compass } from 'lucide-react';
+import { Plus, Globe, Compass, Sparkles } from 'lucide-react';
+import Link from 'next/link';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function HomePage() {
+  const { user } = useAuth();
   const [trips, setTrips] = useState<Trip[]>([]);
   // Start with the stable default so SSR and the first client render match,
   // then randomize after mount to keep the homepage feeling fresh.
@@ -92,6 +95,15 @@ export default function HomePage() {
               <Plus className="w-5 h-5" />
               צור טיול חדש
             </Button>
+            {user && (
+              <Link
+                href="/import"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/20 hover:bg-white/30 text-white backdrop-blur-sm px-5 min-h-[48px] font-medium"
+              >
+                <Sparkles className="w-5 h-5" />
+                ייבוא חכם
+              </Link>
+            )}
             <button
               onClick={refreshHero}
               className="p-3 rounded-xl bg-white/20 hover:bg-white/30 text-white backdrop-blur-sm min-w-[44px] min-h-[44px]"

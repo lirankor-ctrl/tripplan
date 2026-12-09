@@ -50,6 +50,8 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Skip Next internals + static assets (incl. the public PWA manifest).
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|webmanifest)$).*)'],
+  // Skip Next internals + static assets (incl. the public PWA manifest and
+  // the self-hosted PDF / OCR runtime under /vendor — public library files,
+  // no user data; checking auth there would cost a Supabase call per file).
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|vendor/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|webmanifest)$).*)'],
 };

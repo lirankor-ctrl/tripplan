@@ -1,9 +1,10 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { Flight, Hotel, Restaurant, Event, CalendarEvent, TransportType } from '@/lib/types';
+import { Flight, Hotel, Restaurant, Event, CalendarEvent } from '@/lib/types';
+import { buildCalendarEvents, calendarRange } from '@/lib/calendar';
 import { CATEGORY_COLORS } from '@/lib/utils';
 import {
-  format, parseISO, eachDayOfInterval, isValid, isToday,
+  format, eachDayOfInterval, isToday,
   getDay, subDays, addDays,
 } from 'date-fns';
 import { he } from 'date-fns/locale';
@@ -36,113 +37,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   event: 'פעילות',
   note: 'הערות',
 };
-
-function buildCalendarEvents(
-  flights: Flight[],
-  hotels: Hotel[],
-  restaurants: Restaurant[],
-  events: Event[],
-): CalendarEvent[] {
-  const items: CalendarEvent[] = [];
-
-  flights.forEach(f => {
-    if (f.departureDate) {
-      const tt: TransportType = transportTypeOf(f.transportType);
-      items.push({
-        id: `${f.id}_dep`,
-        date: f.departureDate,
-        title: [f.departureAirport, f.arrivalAirport].filter(Boolean).join(' → ') || 'נסיעה',
-        type: 'flight',
-        transportType: tt,
-        time: f.departureTime || undefined,
-        details: f.airline || undefined,
-        sourceId: f.id,
-      });
-    }
-  });
-
-  hotels.forEach(h => {
-    if (!h.arrivalDate) return;
-    const stayStart = parseISO(h.arrivalDate);
-    const stayEnd = h.departureDate ? parseISO(h.departureDate) : stayStart;
-    if (!isValid(stayStart) || !isValid(stayEnd) || stayEnd < stayStart) return;
-
-    eachDayOfInterval({ start: stayStart, end: stayEnd }).forEach((day, i) => {
-      items.push({
-        id: `${h.id}_stay_${i}`,
-        date: format(day, 'yyyy-MM-dd'),
-        title: h.hotelName ? `מלון: ${h.hotelName}` : 'מלון',
-        type: 'hotel',
-        details: h.city || undefined,
-        sourceId: h.id,
-      });
-    });
-  });
-
-  restaurants.forEach(r => {
-    if (r.date) {
-      items.push({
-        id: r.id,
-        date: r.date,
-        title: r.name,
-        type: 'restaurant',
-        time: r.time || undefined,
-        details: [r.city, r.location].filter(Boolean).join(' · ') || undefined,
-        sourceId: r.id,
-      });
-    }
-  });
-
-  events.forEach(e => {
-    if (e.date) {
-      items.push({
-        id: e.id,
-        date: e.date,
-        title: e.name,
-        type: 'event',
-        activityType: e.activityType,
-        time: e.time || undefined,
-        details: [e.city, e.location].filter(Boolean).join(' · ') || undefined,
-        sourceId: e.id,
-      });
-    }
-  });
-
-  // Final-defense dedup: even if storage returned duplicates, never render
-  // two chips for the same id, or for items with identical content.
-  const seenIds = new Set<string>();
-  const seenContent = new Set<string>();
-  const deduped: CalendarEvent[] = [];
-  for (const item of items) {
-    if (seenIds.has(item.id)) continue;
-    seenIds.add(item.id);
-    const contentKey = [item.type, item.date, item.time || '', item.title, item.details || ''].join('|');
-    if (seenContent.has(contentKey)) continue;
-    seenContent.add(contentKey);
-    deduped.push(item);
-  }
-
-  return deduped.sort((a, b) => {
-    if (a.date !== b.date) return a.date.localeCompare(b.date);
-    return (a.time || '').localeCompare(b.time || '');
-  });
-}
-
-function getFlightDateRange(flights: Flight[]): { start: Date; end: Date } | null {
-  const dates = flights
-    .map(f => f.departureDate)
-    .filter(Boolean)
-    .map(d => parseISO(d))
-    .filter(isValid);
-
-  if (dates.length === 0) return null;
-
-  const timestamps = dates.map(d => d.getTime());
-  return {
-    start: new Date(Math.min(...timestamps)),
-    end: new Date(Math.max(...timestamps)),
-  };
-}
 
 type GridDay = { day: Date; inRange: boolean };
 
@@ -199,7 +93,7 @@ export function TripCalendar({ flights, hotels, restaurants, events, printMode }
     [flights, hotels, restaurants, events],
   );
 
-  const dateRange = useMemo(() => getFlightDateRange(flights), [flights]);
+  const dateRange = useMemo(() => calendarRange(calendarEvents), [calendarEvents]);
 
   const gridDays = useMemo(
     () => (dateRange ? buildWeeklyGrid(dateRange.start, dateRange.end) : []),
@@ -229,9 +123,9 @@ export function TripCalendar({ flights, hotels, restaurants, events, printMode }
         <div className="w-14 h-14 bg-blue-50 rounded-2xl flex items-center justify-center mb-4">
           <Plane className="w-7 h-7 text-blue-400" />
         </div>
-        <p className="text-gray-700 font-semibold mb-1">אין טיסות או העברות עדיין</p>
+        <p className="text-gray-700 font-semibold mb-1">אין עדיין הזמנות עם תאריך</p>
         <p className="text-sm text-gray-400 max-w-xs">
-          כדי להציג את לוח השנה, הוסף קודם לפחות נסיעה אחת עם תאריך
+          כדי להציג את לוח השנה, הוסיפו הזמנה עם תאריך — טיסה, מלון, מסעדה או פעילות
         </p>
       </div>
     );

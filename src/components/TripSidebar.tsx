@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 import {
   Map as MapIcon, Hotel, UtensilsCrossed, Music, Package, Calendar,
   Camera, FileText, Printer, LayoutDashboard, ChevronRight, MoreHorizontal,
-  Files, Receipt, Sun,
+  Files, Receipt, Sun, Sparkles,
 } from 'lucide-react';
 import { Trip } from '@/lib/types';
 import { useState } from 'react';
@@ -21,6 +21,7 @@ export const navItems = [
   { href: '/restaurants', label: 'מסעדות', icon: UtensilsCrossed },
   { href: '/events', label: 'פעילות', icon: Music },
   { href: '/documents', label: 'מסמכים', icon: Files },
+  { href: '/import', label: 'ייבוא חכם', icon: Sparkles },
   { href: '/expenses', label: 'הוצאות', icon: Receipt },
   { href: '/packing', label: 'אריזה', icon: Package },
   { href: '/photos', label: 'תמונות', icon: Camera },
