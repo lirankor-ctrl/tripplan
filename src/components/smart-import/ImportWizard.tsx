@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 import { PasteImport } from './PasteImport';
 import { FileImport } from './FileImport';
 import { useFileQueue } from './useFileQueue';
+import { withTrip } from '@/lib/smart-import/nav';
+import { useImportTripId } from './useImportNav';
 
 type Tab = 'text' | 'pdf' | 'image';
 
@@ -15,8 +17,11 @@ const TABS: Array<{ id: Tab; label: string; Icon: typeof FileText }> = [
   { id: 'image', label: 'העלאת תמונה', Icon: ImageIcon },
 ];
 
-export function ImportWizard({ preferredTripId }: { preferredTripId?: string }) {
+export function ImportWizard({ preferredTripId: fromRoute }: { preferredTripId?: string }) {
   const [tab, setTab] = useState<Tab>('text');
+  // The trip Smart Import was opened from (route or ?trip=) stays the preferred destination.
+  const tripId = useImportTripId();
+  const preferredTripId = fromRoute ?? tripId;
   // One queue for both file tabs: switching tabs keeps the files in progress.
   const queue = useFileQueue(preferredTripId);
 
@@ -45,7 +50,7 @@ export function ImportWizard({ preferredTripId }: { preferredTripId?: string }) 
           {tab === 'text' ? 'הניתוח מתבצע במכשיר שלך. המקור נשמר באופן פרטי בחשבונך בלבד.'
             : 'קריאת הקובץ וזיהוי הטקסט מתבצעים במכשיר שלך. הקובץ המקורי נשמר באופן פרטי בחשבונך בלבד.'}
         </span>
-        <Link href="/import/history" className="flex items-center gap-1 text-indigo-600 hover:underline">
+        <Link href={withTrip('/import/history', tripId)} className="flex items-center gap-1 text-indigo-600 hover:underline">
           <History className="w-4 h-4" /> היסטוריית ייבוא
         </Link>
       </div>

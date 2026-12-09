@@ -7,9 +7,12 @@ import { Card, CardBody } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { IMPORT_STATUS } from './labels';
+import { withTrip } from '@/lib/smart-import/nav';
+import { useImportTripId } from './useImportNav';
 import { ChevronLeft, History } from 'lucide-react';
 
 export function ImportHistoryList() {
+  const tripId = useImportTripId();
   const [items, setItems] = useState<ImportSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,7 +27,7 @@ export function ImportHistoryList() {
   return (
     <div className="space-y-2" dir="rtl">
       {items.map(i => (
-        <Link key={i.id} href={`/import/history/${i.id}`}>
+        <Link key={i.id} href={withTrip(`/import/history/${i.id}`, tripId)}>
           <Card hover>
             <CardBody className="flex items-center justify-between gap-3 py-3">
               <div className="min-w-0">

@@ -16,6 +16,7 @@ import { ExpenseSummary } from './ExpenseSummary';
 import { ITEM_STATUS, modulePath } from './labels';
 import { useReviewActions } from './useReviewActions';
 import { AlertTriangle, ArrowLeftRight, Ban, Check, ExternalLink, FileText, Loader2, Plus, SkipForward } from 'lucide-react';
+import { useLeaveGuard } from './useImportNav';
 
 interface Props {
   item: ImportItem;
@@ -41,6 +42,8 @@ export function ReviewCard({ item, trips, onChanged, onTripCreated, onShowSource
   const a = useReviewActions(item, onChanged);
   const open = isOpen(item.status);
   const status = ITEM_STATUS[item.status] ?? { label: item.status, tone: 'gray' as const };
+  // Edited but not confirmed yet (or being saved): warn before leaving.
+  useLeaveGuard(open && (a.busy || fields !== x.fields || tripId !== (item.tripId ?? '')));
 
   // Field highlights: extraction doubts + whatever is still missing now.
   const flagged = useMemo(() => {

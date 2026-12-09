@@ -11,6 +11,7 @@ import { sha256OfBlob } from '@/lib/smart-import/files/storage';
 import type { FileExtraction } from '@/lib/smart-import/files/extractFile';
 import { newRequestId } from '@/lib/smart-import/api';
 import { runSmartImport } from '@/lib/smart-import/importFlow';
+import { useLeaveGuard } from './useImportNav';
 
 export type JobStatus =
   | 'queued' | 'extracting' | 'ready' | 'importing'
@@ -45,6 +46,8 @@ export function useFileQueue(preferredTripId?: string) {
   const controllers = useRef(new Map<string, AbortController>());
   const extracting = useRef(false);
   const importing = useRef(false);
+  // Files still processing, or recognised but not imported yet.
+  useLeaveGuard(jobs.some(j => ['queued', 'extracting', 'ready', 'importing'].includes(j.status)));
 
   const commit = (next: FileJob[]) => { jobsRef.current = next; setJobs(next); };
   const update = useCallback((id: string, patch: Partial<FileJob>) => {

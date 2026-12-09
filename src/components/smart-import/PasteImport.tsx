@@ -6,6 +6,8 @@ import { newRequestId } from '@/lib/smart-import/api';
 import { runSmartImport } from '@/lib/smart-import/importFlow';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
+import { withTrip } from '@/lib/smart-import/nav';
+import { useImportTripId, useLeaveGuard } from './useImportNav';
 
 const MAX_CHARS = 100_000;
 
@@ -18,6 +20,9 @@ export function PasteImport({ preferredTripId }: { preferredTripId?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
+  const tripId = useImportTripId();
+  // Pasted text not imported yet, or an import running.
+  useLeaveGuard(busy || !!text.trim());
 
   const onChange = (value: string) => {
     setText(value);
@@ -43,7 +48,7 @@ export function PasteImport({ preferredTripId }: { preferredTripId?: string }) {
         setNotes([...r.notes, 'לא נשמר דבר. ודאו שהודבק כל גוף המייל — כולל התאריכים, פרטי ההזמנה והתשלום — או הוסיפו את ההזמנה ידנית.']);
         return;
       }
-      router.push(`/import/history/${r.result.import_id}`);
+      router.push(withTrip(`/import/history/${r.result.import_id}`, tripId));
     } finally {
       setBusy(false);
     }

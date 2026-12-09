@@ -12,11 +12,14 @@ import { ReviewCard } from './ReviewCard';
 import { SourceViewer } from './SourceViewer';
 import { removeObjects } from '@/lib/smart-import/files/storage';
 import { IMPORT_STATUS } from './labels';
+import { withTrip } from '@/lib/smart-import/nav';
+import { useImportTripId } from './useImportNav';
 import { CheckCircle2, ChevronRight, Clock, Trash2, Undo2 } from 'lucide-react';
 
 type Data = { summary: ImportSummary; items: ImportItem[]; sources: ImportSource[] };
 
 export function ImportDetail({ importId }: { importId: string }) {
+  const tripId = useImportTripId();
   const [data, setData] = useState<Data | null | undefined>(undefined);
   const [trips, setTrips] = useState<Trip[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +77,7 @@ export function ImportDetail({ importId }: { importId: string }) {
 
   return (
     <div className="space-y-4" dir="rtl">
-      <Link href="/import/history" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-800">
+      <Link href={withTrip('/import/history', tripId)} className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-800">
         <ChevronRight className="w-4 h-4" />היסטוריית ייבוא
       </Link>
 

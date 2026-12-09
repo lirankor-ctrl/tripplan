@@ -5,6 +5,8 @@ import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Copy, FileText, Im
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import type { FileJob, JobStatus } from './useFileQueue';
+import { withTrip } from '@/lib/smart-import/nav';
+import { useImportTripId } from './useImportNav';
 
 const STATUS: Record<JobStatus, { label: string; variant: 'gray' | 'blue' | 'green' | 'orange' | 'indigo' | 'purple' }> = {
   queued: { label: 'ממתין', variant: 'gray' },
@@ -33,6 +35,7 @@ interface Props {
 }
 
 export function FileJobRow({ job, onCancel, onRetry, onRemove, onText }: Props) {
+  const tripId = useImportTripId();
   const ocr = job.extraction?.ocr;
   const lowOcr = !!ocr && ocr.confidence < 85;
   const [open, setOpen] = useState(false);
@@ -94,7 +97,7 @@ export function FileJobRow({ job, onCancel, onRetry, onRemove, onText }: Props) 
           {job.counts.review > 0 && <span className="text-amber-700">{job.counts.review} לבדיקה</span>}
           {job.counts.duplicate > 0 && <span className="text-gray-500 flex items-center gap-1"><Copy className="w-3.5 h-3.5" />{job.counts.duplicate} כבר קיימות</span>}
           {job.originalStored === false && <span className="text-amber-700">הקובץ המקורי לא נשמר (הטקסט נשמר)</span>}
-          {job.importId && <Link href={`/import/history/${job.importId}`} className="text-indigo-600 hover:underline">לפרטים ולבדיקה ←</Link>}
+          {job.importId && <Link href={withTrip(`/import/history/${job.importId}`, tripId)} className="text-indigo-600 hover:underline">לפרטים ולבדיקה ←</Link>}
         </p>
       )}
 
